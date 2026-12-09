@@ -38,7 +38,8 @@ class RetryTest(unittest.IsolatedAsyncioTestCase):
     async def test_ok_untouched(self):
         res, turns, kill, _ = await self._run([], True, "ответ")
         self.assertEqual(res, (True, "ответ"))
-        turns.assert_not_called(); kill.assert_not_called()
+        turns.assert_not_called()
+        kill.assert_not_called()
 
     async def test_other_error_untouched(self):
         res, turns, _, _ = await self._run([], False, "API Error: 429")

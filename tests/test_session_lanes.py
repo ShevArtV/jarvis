@@ -167,8 +167,8 @@ class SessionLanesTest(unittest.TestCase):
         """Баг: kill без close_session оставлял тот же раздутый session_id."""
         from contextlib import nullcontext
 
-        from bot.handlers import messages as messages_mod
         from bot import topics as topics_mod
+        from bot.handlers import messages as messages_mod
 
         key = (self.chat_id, self.thread_id)
         touch_session(*key)

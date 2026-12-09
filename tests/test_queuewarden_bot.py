@@ -559,8 +559,13 @@ class GateRoundTriggerTest(unittest.IsolatedAsyncioTestCase):
         app.bot.get_chat = AsyncMock(return_value=object())
         trigger = {"id": 1, "chat_id": -1, "thread_id": 7, "text": "пачка",
                    "source": "queuewarden", "texts": ["пачка"]}
+        from plugins.queuewarden.plugin import PLUGIN
+
         handle = AsyncMock()
+        # Источник берётся из плагина напрямую: на CI JARVIS_PLUGINS пуст.
+        spec = PLUGIN.trigger_sources["queuewarden"]
         with patch.object(jobs_mod, "log_message"), \
+                patch.object(jobs_mod, "trigger_source", return_value=spec), \
                 patch.object(jobs_mod, "get_session", return_value=("s", "/tmp", "claude")), \
                 patch.object(jobs_mod, "get_persistent_for_engine", return_value=True), \
                 patch.object(messages_mod, "_handle_persistent_message", handle):

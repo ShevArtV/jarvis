@@ -31,7 +31,6 @@ from bot.delivery import (
 from bot.formatting import _html_escape
 from bot.llm import call_llm_stream
 from bot.plugins import trigger_source
-from bot.turn_retry import retry_network_errors
 from bot.sessions import (
     clear_pending_summary,
     ensure_active_session,
@@ -50,6 +49,7 @@ from bot.topics import (
     resolve_job_notice_target,
     wait_turn_end,
 )
+from bot.turn_retry import retry_network_errors
 from engines import engine_model_scope, get_engine_by_name
 from engines.persistent import persistent_timeout
 from engines.process_control import terminate_process_tree

@@ -489,11 +489,11 @@ def _estimate_cursor_from_messages_log(session_id: str) -> tuple[int | None, str
     """Fallback: сумма символов ходов топика с session_started_at / 4."""
     try:
         from bot.db import DB_PATH, connect
-    except Exception:
+    except Exception:  # noqa: BLE001 — оценка best-effort, сбой = нет оценки
         return None, None
     try:
         conn = connect(DB_PATH)
-    except Exception:
+    except Exception:  # noqa: BLE001 — оценка best-effort, сбой = нет оценки
         return None, None
     try:
         row = conn.execute(
@@ -512,7 +512,7 @@ def _estimate_cursor_from_messages_log(session_id: str) -> tuple[int | None, str
             (chat_id, thread_id, started),
         ).fetchone()[0]
         return max(1, int(total) // 4), None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — оценка best-effort, сбой = нет оценки
         return None, str(exc)
     finally:
         conn.close()
