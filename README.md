@@ -76,6 +76,7 @@ JARVIS_PLUGINS=reminders,imap
 | `activecollab` | MCP tools for ActiveCollab tasks, comments, time records | if you use ActiveCollab |
 | `queuewarden` | QueueWarden notifications and the `/board` mini app | only with a QueueWarden install |
 | `support_topic` | makes the bot ignore one topic owned by another bot | yes |
+| `bitrix` | polls **Bitrix24** via the `jarvis-bitrix` CLI (direct messages, mentions, notifications) and wakes the Secretary; working hours and off-days are configurable | Bitrix24 only |
 
 `imap`, `webhook` and `queuewarden` post their notices to a **service topic**
 and wake the agent there. Set at least `JARVIS_MANAGER_CHAT_ID` and
@@ -216,6 +217,7 @@ JARVIS_PLUGINS=reminders,imap
 | `activecollab` | MCP-тулы `manager_activecollab_*`: свои задачи и обновления, комментарий, учёт времени, перенос между стадиями | `ACTIVE_COLLAB_URL`, `ACTIVE_COLLAB_TOKEN` | у кого ActiveCollab; см. раздел «ActiveCollab» |
 | `queuewarden` | уведомления из QueueWarden будят агента в топике, команда `/board` открывает доску-миниапп | `QUEUEWARDEN_*`, `BOARD_MINIAPP*`; см. разделы «QueueWarden» | только с развёрнутым QueueWarden |
 | `support_topic` | бот полностью пропускает один топик — там отвечает другой бот (поддержка клиентов), и LLM не запускается | `JARVIS_SUPPORT_CHAT_ID` и `JARVIS_SUPPORT_THREAD_ID`, оба обязательны | везде, где бот делит форум с другим ботом |
+| `bitrix` | опрашивает **Битрикс24** через CLI `jarvis-bitrix`: новые личные сообщения, упоминания в чатах и уведомления будят Секретаря внешним триггером; только в рабочие часы и не в выключенные дни | `JARVIS_BITRIX_*`; см. раздел «Битрикс24: опрос входящих» | только Битрикс24 с установленным `jarvis-bitrix` |
 
 #### Куда приходят нотисы
 
@@ -908,6 +910,42 @@ BOARD_MINIAPPS=alpha|https://alpha.example.com/miniapp|qwalpha,beta|https://beta
 Доска без `short_name` видна только в личке. Без списка — одна доска из `BOARD_MINIAPP_URL`/
 `BOARD_MINIAPP_SHORT_NAME`. Чтобы миниапп пустил, в панели установки (Настройки → Telegram)
 должен стоять токен этого бота.
+
+### Битрикс24: опрос входящих
+
+Плагин `bitrix` раз в `JARVIS_BITRIX_INTERVAL` секунд (120) читает портал через
+установленный CLI `jarvis-bitrix` (`JARVIS_BITRIX_CLI`, аккаунт —
+`JARVIS_BITRIX_ACCOUNT`) и ставит внешний триггер (`agent_triggers`, source
+`bitrix`, роль `manager`) в топик `JARVIS_BITRIX_CHAT_ID`/`_THREAD_ID`, иначе в
+топик Секретаря. Вызываются только методы чтения: `profile`, `im.recent.get`,
+`im.notify.get`, `im.dialog.messages.get` — ничего не отправляется и не
+помечается прочитанным.
+
+Что считается новым (курсоры — таблица `bitrix_seen`):
+
+- личный диалог (`type=user` в `im.recent.get`): `message.id` выше курсора
+  диалога и `message.author_id` — не пользователь вебхука;
+- групповой чат (`type=chat`): сообщения после курсора
+  (`im.dialog.messages.get FIRST_ID`) с упоминанием `[USER=<id вебхука>]`, не
+  свои;
+- уведомление (`im.notify.get`): `id` выше курсора, `author_id` — не
+  пользователь вебхука.
+
+Чаты, где пользователь вебхука в `chat.mute_list`, пропускаются (курсор по ним
+двигается). Дедуп — `seen_key` (`integration_seen_items`), так что сбой между
+триггером и записью курсора повтора не даёт.
+
+Опрос идёт только в окне: дни недели `JARVIS_BITRIX_WEEKDAYS` (ISO, по
+умолчанию `1,2,3,4,5`), часы `[JARVIS_BITRIX_HOUR_FROM, JARVIS_BITRIX_HOUR_TO)`
+(10–22) в `JARVIS_BITRIX_TZ` (`Europe/Moscow`), и не в выключенный день. Вне
+окна портал не опрашивается; первый опрос в окне забирает накопленное по
+курсорам. Первый запуск (пустая `bitrix_seen`) — только снимок, без триггеров.
+
+Триггеры одной пачки склеиваются в ход (`JARVIS_BITRIX_COALESCE_SECONDS`, 60);
+агент может ответить `[[SILENT]]`, если реагировать не нужно. Выключенные дни
+(таблица `bitrix_off_days`) ведёт агент MCP-тулами
+`manager_bitrix_offdays_add(dates)`, `manager_bitrix_offdays_remove(dates)`,
+`manager_bitrix_offdays_list()` — даты ISO `YYYY-MM-DD`, списком.
 
 ### ActiveCollab
 
