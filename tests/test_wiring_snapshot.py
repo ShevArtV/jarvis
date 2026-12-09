@@ -161,9 +161,11 @@ class HandlerWiringTest(unittest.TestCase):
         # окружения машины (на CI JARVIS_PLUGINS пуст) он зависеть не должен.
         from bot import app as bot_app
         from plugins.queuewarden.plugin import PLUGIN as QW
-        from plugins.support_topic.plugin import PLUGIN as SUPPORT
+        from plugins.support_topic import plugin as support
 
-        with patch.object(bot_app, "load_plugins", return_value=(SUPPORT, QW)):
+        with patch.object(bot_app, "load_plugins", return_value=(support.PLUGIN, QW)), \
+                patch.object(support, "SUPPORT_CHAT_ID", -1), \
+                patch.object(support, "SUPPORT_THREAD_ID", 1):
             self.assertEqual(_wiring(), EXPECTED_HANDLERS)
 
     def test_unauthorized_handler_stays_last(self) -> None:
