@@ -127,6 +127,7 @@ EXPECTED_LAYOUT = {
     # Интеграции подключаются через JARVIS_PLUGINS (bot/plugins.py).
     **{f"plugins.{name}.plugin": ["PLUGIN"] for name in (
         "queuewarden", "activecollab", "reminders", "imap", "webhook", "support_topic",
+        "bitrix",
     )},
     "bot.app": ["build_application", "_post_init", "BOT_COMMANDS"],
     "telegram_bot": ["main"],
@@ -156,7 +157,16 @@ def _wiring() -> list[tuple[int, str, str, str]]:
 
 class HandlerWiringTest(unittest.TestCase):
     def test_every_command_and_callback_routes_to_the_same_function(self) -> None:
-        self.assertEqual(_wiring(), EXPECTED_HANDLERS)
+        # Эталон снят с включёнными support_topic и queuewarden; от .env и
+        # окружения машины (на CI JARVIS_PLUGINS пуст) он зависеть не должен.
+        from bot import app as bot_app
+        from plugins.queuewarden.plugin import PLUGIN as QW
+        from plugins.support_topic import plugin as support
+
+        with patch.object(bot_app, "load_plugins", return_value=(support.PLUGIN, QW)), \
+                patch.object(support, "SUPPORT_CHAT_ID", -1), \
+                patch.object(support, "SUPPORT_THREAD_ID", 1):
+            self.assertEqual(_wiring(), EXPECTED_HANDLERS)
 
     def test_unauthorized_handler_stays_last(self) -> None:
         """Он ловит всё, что не прошло whitelist. Уехав вверх по списку, он

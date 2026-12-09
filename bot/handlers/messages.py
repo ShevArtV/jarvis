@@ -48,7 +48,6 @@ from bot.session_lanes import (
     touch_notify_session,
 )
 from bot.sessions import (
-    pop_instructions_note,
     _parse_transfer_marker,
     _persistent_column_for_engine,
     build_context_handoff,
@@ -60,6 +59,7 @@ from bot.sessions import (
     get_pending_summary,
     get_persistent_for_engine,
     get_session,
+    pop_instructions_note,
     touch_session,
     update_actual_model,
     update_session_id,
@@ -78,10 +78,10 @@ from bot.topics import (
     resolve_topic_role,
     wait_turn_end,
 )
+from bot.turn_retry import retry_network_errors
 from engines import engine_model_scope, get_engine_by_name
 from engines.accounts import engine_account_scope
 from engines.background_work import capture_baseline
-from bot.turn_retry import retry_network_errors
 from engines.persistent import describe_error, persistent_timeout, start_persistent
 
 logger = logging.getLogger(__name__)

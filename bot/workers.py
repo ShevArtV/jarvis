@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 
 from telegram.ext import Application
 
+from bot.asks import get_pending_ask
 from bot.db import _db, log_message
 from bot.delivery import _send_manager_notice, send_to_topic
 from bot.jobs import _process_agent_trigger, _run_manager_job
@@ -30,7 +31,6 @@ from bot.queues import (
     finish_agent_trigger,
     finish_job,
 )
-from bot.asks import get_pending_ask
 from bot.session_lanes import close_notify_session
 from bot.sessions import clear_close_request, close_session, get_session, touch_session
 from bot.settings import CLAUDE_CWD, NOTIFY_IDLE_MINUTES

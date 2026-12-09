@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from telegram import Chat, Message
 
@@ -13,7 +13,7 @@ from bot.llm import _build_reply_context_prefix, _clip_reply_text, reply_visible
 def _msg(*, text=None, caption=None, api_kwargs=None) -> Message:
     return Message(
         message_id=1,
-        date=datetime.now(timezone.utc),
+        date=datetime.now(UTC),
         chat=Chat(id=1, type=Chat.SUPERGROUP),
         text=text,
         caption=caption,
