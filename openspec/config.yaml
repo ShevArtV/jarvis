@@ -1,0 +1,16 @@
+schema: spec-driven
+
+context: |
+  Language: ru
+  All artifacts must be written in ru.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+  Проект: Jarvis — Telegram-бот, который гоняет CLI-агентов (Claude Code, Codex, Cursor и др.) по форум-топикам.
+  Стек: Python 3, python-telegram-bot 22, SQLite (bot_state.db), MCP-сервер mcp_server/.
+  Интеграции — плагины plugins/<name>, включаются через JARVIS_PLUGINS.
+
+rules:
+  specs:
+    - Каждый сценарий проверяем тестом (tests/) или воспроизводимой командой; WHEN — конкретное состояние и действие, THEN — наблюдаемый результат
+  tasks:
+    - На каждый сценарий дельты — пункт с тестом, который его проверяет (файл теста)
+    - Последний пункт — openspec archive перед мержем

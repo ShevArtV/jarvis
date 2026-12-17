@@ -77,6 +77,7 @@ JARVIS_PLUGINS=reminders,imap
 | `queuewarden` | QueueWarden notifications and the `/board` mini app | only with a QueueWarden install |
 | `support_topic` | makes the bot ignore one topic owned by another bot | yes |
 | `bitrix` | polls **Bitrix24** via the `jarvis-bitrix` CLI (direct messages, mentions, notifications) and wakes the Secretary; working hours and off-days are configurable | Bitrix24 only |
+| `tg_business` | **Telegram Business**: the owner's private Telegram chats wake the Secretary; MCP tools read history and reply on the owner's behalf | Telegram Premium, Business Mode on in BotFather |
 
 `imap`, `webhook` and `queuewarden` post their notices to a **service topic**
 and wake the agent there. Set at least `JARVIS_MANAGER_CHAT_ID` and
@@ -218,6 +219,7 @@ JARVIS_PLUGINS=reminders,imap
 | `queuewarden` | уведомления из QueueWarden будят агента в топике, команда `/board` открывает доску-миниапп | `QUEUEWARDEN_*`, `BOARD_MINIAPP*`; см. разделы «QueueWarden» | только с развёрнутым QueueWarden |
 | `support_topic` | бот полностью пропускает один топик — там отвечает другой бот (поддержка клиентов), и LLM не запускается | `JARVIS_SUPPORT_CHAT_ID` и `JARVIS_SUPPORT_THREAD_ID`, оба обязательны | везде, где бот делит форум с другим ботом |
 | `bitrix` | опрашивает **Битрикс24** через CLI `jarvis-bitrix`: новые личные сообщения, упоминания в чатах и уведомления будят Секретаря внешним триггером; только в рабочие часы и не в выключенные дни | `JARVIS_BITRIX_*`; см. раздел «Битрикс24: опрос входящих» | только Битрикс24 с установленным `jarvis-bitrix` |
+| `tg_business` | **Telegram Business**: личные переписки оператора будят Секретаря внешним триггером; MCP-тулы читают историю и отвечают от его имени | `JARVIS_TG_BUSINESS_COALESCE_SECONDS`; см. раздел «Telegram Business: личка оператора» | Telegram Premium, в BotFather включён Business Mode |
 
 #### Куда приходят нотисы
 
@@ -946,6 +948,27 @@ BOARD_MINIAPPS=alpha|https://alpha.example.com/miniapp|qwalpha,beta|https://beta
 (таблица `bitrix_off_days`) ведёт агент MCP-тулами
 `manager_bitrix_offdays_add(dates)`, `manager_bitrix_offdays_remove(dates)`,
 `manager_bitrix_offdays_list()` — даты ISO `YYYY-MM-DD`, списком.
+
+### Telegram Business: личка оператора
+
+Оператор с Telegram Premium подключает бота в «Настройки → Telegram Business →
+Чат-боты» (у бота в BotFather включён **Business Mode**). Плагин `tg_business`
+забирает business-апдейты раньше всех обработчиков ядра (группа -3) и:
+
+- сохраняет подключение (`tg_business_connections`), только если его владелец есть
+  в `ALLOWED_USER_IDS`; чужие подключения и их сообщения игнорируются;
+- пишет каждое сообщение лички в `tg_business_messages` (`in` — написали
+  оператору, `out` — оператор или бот от его имени), правки и удаления — отметками;
+- входящие и их правки ставит внешним триггером (source `tg_business`, роль
+  `manager`) в топик Секретаря (`JARVIS_SECRETARY_*`, иначе `JARVIS_MANAGER_*`),
+  пачкой раз в `JARVIS_TG_BUSINESS_COALESCE_SECONDS` (60); агент может промолчать.
+
+MCP-тулы: `manager_tg_chats` — диалоги, `manager_tg_history` — история диалога,
+`manager_tg_reply` — ответ от имени оператора (нужно право «отвечать» в настройках
+Business; Telegram пускает ответ только в диалог, активный за последние 24 часа).
+
+Ограничения Telegram: только личные диалоги (групп и каналов Business не даёт),
+история — с момента подключения.
 
 ### ActiveCollab
 
