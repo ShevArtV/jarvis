@@ -127,7 +127,7 @@ EXPECTED_LAYOUT = {
     # Интеграции подключаются через JARVIS_PLUGINS (bot/plugins.py).
     **{f"plugins.{name}.plugin": ["PLUGIN"] for name in (
         "queuewarden", "activecollab", "reminders", "imap", "webhook", "support_topic",
-        "bitrix",
+        "bitrix", "tg_business",
     )},
     "bot.app": ["build_application", "_post_init", "BOT_COMMANDS"],
     "telegram_bot": ["main"],
