@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from bot import db as bot_db
 from bot.sessions import get_model, set_engine, update_model_only
 from bot.topic_account import set_account
+from bot.topics import persistent_workers
 from engines import accounts, get_engine_by_name, model_cache, process_control
 
 ENV = {"JARVIS_ACCOUNTS": "claude:work=/tmp/claude-work"}
@@ -139,6 +140,43 @@ class CommandsTest(_Base):
         upd, ctx = _update("model_select:claude:-")
         asyncio.run(on_model_select(upd, ctx))
         self.assertIsNone(get_model(*self.KEY))
+
+    def _switch_with_worker(self, model: str, **worker_attrs):
+        """/model <model> при живом процессе; (ответ, kill-мок)."""
+        from bot.handlers import model as handler
+
+        worker = types.SimpleNamespace(**{"busy": False, "dead": False, **worker_attrs})
+        upd, ctx = _update(args=[model])
+        with patch.dict(persistent_workers, {self.KEY: worker}), \
+                patch.object(handler, "_kill_persistent_worker", AsyncMock()) as kill:
+            asyncio.run(handler.cmd_model(upd, ctx))
+        return upd.message.reply_text.call_args.args[0], kill
+
+    def test_model_change_stops_idle_worker(self) -> None:
+        text, kill = self._switch_with_worker("sonnet")
+        kill.assert_awaited_once()
+        self.assertEqual(get_model(*self.KEY), "sonnet")
+        self.assertIn("Контекст сессии сохранён", text)
+
+    def test_model_change_refused_while_worker_busy(self) -> None:
+        update_model_only(*self.KEY, "opus")
+        text, kill = self._switch_with_worker("sonnet", busy=True)
+        kill.assert_not_awaited()
+        self.assertEqual(get_model(*self.KEY), "opus")
+        self.assertIn("/stop", text)
+
+    def test_model_change_refused_during_background_work(self) -> None:
+        update_model_only(*self.KEY, "opus")
+        with patch("bot.session_lanes.has_background_work", return_value=True):
+            text, kill = self._switch_with_worker("sonnet")
+        kill.assert_not_awaited()
+        self.assertEqual(get_model(*self.KEY), "opus")
+        self.assertIn("фоновая работа", text)
+
+    def test_same_model_keeps_worker(self) -> None:
+        update_model_only(*self.KEY, "opus")
+        _, kill = self._switch_with_worker("opus", busy=True)
+        kill.assert_not_awaited()
 
     def test_account_switch_resets_missing_model(self) -> None:
         from bot.handlers.account import cmd_account
