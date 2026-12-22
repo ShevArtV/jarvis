@@ -27,7 +27,10 @@ def _models_from_claude_config() -> list[str]:
     additionalModelOptionsCache: полные имена вроде 'claude-fable-5[1m]', для
     которых короткого алиаса не существует.
     """
-    cfg_path = Path(
+    from engines.accounts import current_dir
+
+    account = current_dir("claude")
+    cfg_path = (account / ".claude.json") if account is not None else Path(
         os.environ.get("CLAUDE_CONFIG_FILE", Path.home() / ".claude.json")
     )
     if not cfg_path.is_file():

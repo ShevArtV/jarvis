@@ -152,7 +152,10 @@ def _codex_sessions_root() -> Path:
 
 
 def _models_from_codex_cache() -> list[str]:
-    cache_path = Path(
+    from engines.accounts import current_dir
+
+    account = current_dir("codex")
+    cache_path = (account / "models_cache.json") if account is not None else Path(
         os.environ.get("CODEX_MODELS_CACHE", Path.home() / ".codex" / "models_cache.json")
     )
     if not cache_path.is_file():

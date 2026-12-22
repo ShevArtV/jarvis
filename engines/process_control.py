@@ -109,7 +109,11 @@ async def feed_stdin(proc: asyncio.subprocess.Process, text: str) -> None:
 
 
 def run_cli(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
-    """Синхронный ``subprocess.run`` для коротких служебных вызовов CLI."""
+    """Синхронный ``subprocess.run`` для коротких служебных вызовов CLI.
+    Как и ``spawn``, подмешивает env аккаунта хода (engines.accounts)."""
+    extra_env = account_env()
+    if extra_env:
+        kwargs["env"] = {**(kwargs.get("env") or os.environ), **extra_env}
     kwargs.setdefault("encoding", "utf-8")
     kwargs.setdefault("errors", "replace")
     kwargs.setdefault("check", False)

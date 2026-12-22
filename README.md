@@ -53,7 +53,8 @@ Scheduler or NSSM and the Windows-specific notes are in
 
 ### Next steps
 
-- In a topic: `/engine` shows and switches the engine and model, `/bind <path>`
+- In a topic: `/engine` switches the engine, `/model` the model, `/account`
+  the CLI login; `/bind <path>`
   sets the topic's working directory; `/session`, `/stop`, `/close` do what
   they say.
 - Default engine for new topics: `JARVIS_ENGINE=claude|codex|opencode|cursor|kimi` in `.env`.
@@ -97,11 +98,18 @@ The Russian section «Плагины» below has a full example.
 - Запоминает session-id на каждый топик — контекст диалога сохраняется.
 - Движок и модель per-topic: `JARVIS_ENGINE=claude|codex|opencode|cursor|kimi` задаёт
   дефолтный движок для новых топиков; в любом топике можно переключиться
-  командой `/engine <name> [model-substring]`.
+  командой `/engine <name>`.
 - `/engine` — показать текущий движок и список доступных; `/engine <name>` —
-  переключить движок, `/engine codex gpt-5.4-mini` — переключить движок и модель
-  (новый session_id под новый движок, cwd сохраняется, контекст прежнего диалога
-  не переносится).
+  переключить движок (новый session_id под новый движок, cwd сохраняется,
+  контекст прежнего диалога не переносится). Новый движок встаёт на аккаунт
+  `main` и модель по умолчанию.
+- `/model` — полный список моделей движка топика под его аккаунтом (у аккаунтов
+  списки разные), длинный список листается страницами; `/model <подстрока>` —
+  выбрать текстом, `/model default` — вернуть модель по умолчанию. Сессия
+  сохраняется.
+- `/account` — аккаунты движка топика кнопками, `/account <имя>` — сменить.
+  Сессия сохраняется; модель, которой нет у нового аккаунта, сбрасывается
+  на модель по умолчанию.
 - `/close` — закрыть сеанс (контекст сбрасывается, топик остаётся). Сеанс
   закрывается и сам — после `JARVIS_SESSION_IDLE_MINUTES` простоя. См. «Сеансы».
 - `/new` или `/reset` — закрыть сеанс и сразу открыть новый.
@@ -292,7 +300,7 @@ PLUGIN = Plugin(
   команду `/engine <name>` прямо в Telegram.
 - `JARVIS_ACCOUNTS` — доп. логины одного CLI: `engine:name=~/dir,…` (claude, codex,
   kimi, cursor, opencode). `main` всегда есть (каталог CLI по умолчанию). Выбор
-  per-topic в `/engine` (кнопки 👤) или `/engine @name`. На ход: claude→`CLAUDE_CONFIG_DIR`,
+  per-topic командой `/account` (кнопки 👤) или `/account <name>`. На ход: claude→`CLAUDE_CONFIG_DIR`,
   codex→`CODEX_HOME`, kimi→`KIMI_CODE_HOME`, cursor→`CURSOR_CONFIG_DIR`+`XDG_CONFIG_HOME=<dir>/xdg-config`,
   opencode→`XDG_{CONFIG,DATA,STATE}_HOME` под каталогом + `OPENCODE_CONFIG`. У cursor/opencode
   XDG наследуется дочерними процессами CLI — каталог аккаунта держите отдельным.
@@ -306,9 +314,9 @@ PLUGIN = Plugin(
 - `OPENCODE_TIMEOUT` — таймаут opencode, секунд (по умолчанию `3600`).
 - `CURSOR_TIMEOUT` — таймаут cursor, секунд (по умолчанию `3600`).
 - `CODEX_MODEL` — дефолтная модель для Codex CLI, если в топике модель не
-  выбрана явно через `/engine`.
+  выбрана явно через `/model`.
 - `CLAUDE_MODELS`, `CODEX_MODELS`, `OPENCODE_MODELS`, `CURSOR_MODELS` — запятая-разделённые
-  списки моделей для UI `/engine`. Задавать не нужно: без них Jarvis
+  списки моделей для `/model`. Задавать не нужно: без них Jarvis
   спрашивает списки у самих CLI (см. «Списки моделей» ниже), env — это
   override, когда нужно показать только часть моделей или свою.
 - `JARVIS_MODELS_TTL` — как часто перечитывать списки моделей, секунд
@@ -316,10 +324,10 @@ PLUGIN = Plugin(
 - `OPENCODE_MODEL`, `OPENCODE_AGENT`, `OPENCODE_VARIANT` — опциональные параметры
   для `opencode run`; если не заданы, используются настройки самого opencode.
 - `CURSOR_MODEL` — дефолтная модель для `cursor-agent` (`--model`), если в топике
-  модель не выбрана через `/engine`; без неё CLI берёт свою.
+  модель не выбрана через `/model`; без неё CLI берёт свою.
 - `CURSOR_MODELS_LIMIT` — сколько первых моделей из `cursor-agent --list-models`
-  показывать в `/engine` (по умолчанию `30`): CLI отдаёт ~250 моделей, а у
-  inline-клавиатуры Telegram потолок 100 кнопок.
+  показывать в `/model` (по умолчанию `0` — все; `/model` листает список
+  страницами по 20, потолок Telegram — 100 кнопок на сообщение).
 - `CURSOR_MCP_CONFIG` — путь к `mcp.json` cursor, куда регистрируется Manager MCP
   (по умолчанию `~/.cursor/mcp.json`).
 - `KIMI_BIN` — путь к бинарю Kimi Code CLI (по умолчанию `kimi`).
@@ -771,15 +779,17 @@ mcp_servers.playwright.*` overrides при старте app-server; topic-MCP �
 
 ### Списки моделей
 
-Меню моделей в `/engine` не захардкожено — каждый адаптер спрашивает свой CLI
-(`engines/model_cache.py`):
+Меню моделей в `/model` не захардкожено — каждый адаптер спрашивает свой CLI
+(`engines/model_cache.py`). Список у каждого аккаунта движка свой: кэш хранится
+по ключу `движок@аккаунт`, CLI опрашивается с env аккаунта, а конфиги
+(`.claude.json`, `models_cache.json`, `config.toml`) читаются из его каталога.
 
 | Движок | Откуда берётся список |
 |---|---|
 | claude | алиасы `opus`/`sonnet`/`haiku` (CLI принимает их всегда) + `additionalModelOptionsCache` из `~/.claude.json` — то, что доступно аккаунту сверх алиасов, вроде `claude-fable-5[1m]` |
 | codex | `~/.codex/models_cache.json` (только модели с `visibility: list`) |
 | opencode | вывод `opencode models` — все сконфигурированные провайдеры |
-| cursor | вывод `cursor-agent --list-models` (строки «id - Название», названия идут в подписи кнопок), первые `CURSOR_MODELS_LIMIT`; фолбэк — `auto` |
+| cursor | вывод `cursor-agent --list-models` (строки «id - Название», названия идут в подписи кнопок), все или первые `CURSOR_MODELS_LIMIT`; фолбэк — `auto` |
 | kimi | ключи `[models.*]` из `$KIMI_CODE_HOME/config.toml` (display_name → подписи); фолбэк — `kimi-code/k3` |
 
 Env `CLAUDE_MODELS` / `CODEX_MODELS` / `OPENCODE_MODELS` / `CURSOR_MODELS` перекрывают источник.
@@ -1113,7 +1123,9 @@ journalctl --user -u jarvis-bot -f
 | `bot/plugins.py` | контракт плагина (`Plugin`, `Command`, `TriggerSource`) и загрузка по `JARVIS_PLUGINS` |
 | `bot/timeutil.py` | `utcnow()` — наивное UTC-время, в котором хранятся даты в БД |
 | `bot/handlers/commands.py` | простые команды: `/start`, `/session`, `/bind`, … |
-| `bot/handlers/engine.py` | `/engine` и его инлайн-диалог выбора движка и модели |
+| `bot/handlers/engine.py` | `/engine` и его инлайн-диалог выбора движка |
+| `bot/handlers/model.py` | `/model`: модели движка под аккаунтом топика, листание страницами |
+| `bot/handlers/account.py` | `/account`: аккаунт движка топика |
 | `bot/handlers/toggles.py` | `/browser`, `/persistent`, вопрос «задача завершена?» |
 | `bot/handlers/messages.py` | текст, фото, документы; обычный ход и ход через живой процесс |
 | `bot/jobs.py` | выполнение job Менеджера, `/spawn`, внешних триггеров |
