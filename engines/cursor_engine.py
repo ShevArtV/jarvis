@@ -46,7 +46,8 @@ CURSOR_BIN = os.environ.get("CURSOR_BIN", "cursor-agent")
 CURSOR_TIMEOUT = int(os.environ.get("CURSOR_TIMEOUT", "3600"))
 # `--list-models` отдаёт ~250 моделей, а у inline-клавиатуры Telegram потолок
 # 100 кнопок. CLI ставит свои основные модели первыми — берём начало списка.
-CURSOR_MODELS_LIMIT = int(os.environ.get("CURSOR_MODELS_LIMIT", "30"))
+# 0 — весь список: /model листает его страницами.
+CURSOR_MODELS_LIMIT = int(os.environ.get("CURSOR_MODELS_LIMIT", "0"))
 
 DEFAULT_CURSOR_MODELS = ["auto"]
 
@@ -107,7 +108,8 @@ def _discover_cursor_models() -> list[str]:
         models.append(model)
         # В названиях встречаются хвостовые zero-width символы.
         labels[model] = label.strip().strip("​")
-    models = models[:CURSOR_MODELS_LIMIT]
+    if CURSOR_MODELS_LIMIT > 0:
+        models = models[:CURSOR_MODELS_LIMIT]
     remember_labels({m: labels[m] for m in models})
     return models
 

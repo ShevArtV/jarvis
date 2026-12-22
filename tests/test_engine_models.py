@@ -43,7 +43,7 @@ class ClaudeModelDiscoveryTest(unittest.TestCase):
             )
 
     def test_display_names_become_button_labels(self) -> None:
-        from bot.handlers.engine import _model_label
+        from bot.handlers.model import model_label as _model_label
 
         ev = json.loads(_init_response([]))
         ev["response"]["response"]["models"] = [
@@ -110,7 +110,7 @@ class CursorModelDiscoveryTest(unittest.TestCase):
     )
 
     def test_parse_labels_and_limit(self) -> None:
-        from bot.handlers.engine import _model_label
+        from bot.handlers.model import model_label as _model_label
 
         run = subprocess.CompletedProcess([], 0, stdout=self.OUT, stderr="")
         with patch("engines.model_cache.run_cli", return_value=run), \

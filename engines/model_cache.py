@@ -1,6 +1,7 @@
 """Списки моделей движков — реальные, а не захардкоженные.
 
-Каждый адаптер отдаёт `models` как property, за которым стоит этот кэш: свой
+Каждый адаптер отдаёт `models` как property, за которым стоит этот кэш (ключ —
+движок или ``движок@аккаунт``: у аккаунтов списки разные): свой
 источник (env-override → конфиг/кэш CLI → `<cli> models`) опрашивается не чаще
 JARVIS_MODELS_TTL секунд.
 
@@ -12,6 +13,7 @@ async-хендлеров Telegram, поэтому протухший списо�
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 import subprocess
@@ -135,4 +137,7 @@ def _refresh_in_background(
             with _lock:
                 _refreshing.discard(engine)
 
-    threading.Thread(target=_run, name=f"models-{engine}", daemon=True).start()
+    # Аккаунт хода живёт в ContextVar — поток получает копию контекста,
+    # иначе фоновый опрос шёл бы под основным аккаунтом.
+    ctx = contextvars.copy_context()
+    threading.Thread(target=ctx.run, args=(_run,), name=f"models-{engine}", daemon=True).start()

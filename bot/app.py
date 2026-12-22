@@ -32,7 +32,7 @@ from telegram.ext import (
 from telegram.request import HTTPXRequest
 
 from bot.asks import on_ask_answer
-from bot.handlers.account import on_account_select
+from bot.handlers.account import cmd_account, on_account_select
 from bot.handlers.commands import (
     cmd_bind,
     cmd_close,
@@ -47,12 +47,7 @@ from bot.handlers.commands import (
     cmd_where,
     unauthorized_handler,
 )
-from bot.handlers.engine import (
-    cmd_engine,
-    on_engine_carry,
-    on_engine_select,
-    on_model_select,
-)
+from bot.handlers.engine import cmd_engine, on_engine_carry, on_engine_select
 from bot.handlers.messages import (
     handle_document,
     handle_photo,
@@ -62,6 +57,7 @@ from bot.handlers.messages import (
     log_incoming_update,
     on_cancel_queue,
 )
+from bot.handlers.model import cmd_model, on_model_page, on_model_select
 from bot.handlers.toggles import (
     cmd_browser,
     cmd_persistent,
@@ -90,6 +86,8 @@ logger = logging.getLogger(__name__)
 # Описания короткие — Telegram обрезает длинные.
 BOT_COMMANDS: list[BotCommand] = [
     BotCommand("engine", "движок: показать/переключить (claude|codex|opencode|cursor|kimi)"),
+    BotCommand("model", "модель движка топика: список и выбор"),
+    BotCommand("account", "аккаунт движка топика: список и выбор"),
     BotCommand("close", "закрыть сеанс (контекст сбрасывается)"),
     BotCommand("new", "закрыть сеанс и сразу открыть новый"),
     BotCommand("session", "session-id, cwd, движок и состояние сеанса"),
@@ -283,6 +281,8 @@ def build_application(
     app.add_handler(CommandHandler("usage", cmd_usage, filters=allowed))
     app.add_handler(CommandHandler("close", cmd_close, filters=allowed))
     app.add_handler(CommandHandler("engine", cmd_engine, filters=allowed))
+    app.add_handler(CommandHandler("model", cmd_model, filters=allowed))
+    app.add_handler(CommandHandler("account", cmd_account, filters=allowed))
     app.add_handler(CommandHandler("browser", cmd_browser, filters=allowed))
     app.add_handler(CommandHandler("persistent", cmd_persistent, filters=allowed))
     app.add_handler(CommandHandler("bind", cmd_bind, filters=allowed))
@@ -300,6 +300,7 @@ def build_application(
     app.add_handler(CallbackQueryHandler(on_cancel_queue, pattern=r"^cancel_queue:"))
     app.add_handler(CallbackQueryHandler(on_engine_select, pattern=r"^engine_select:"))
     app.add_handler(CallbackQueryHandler(on_model_select, pattern=r"^model_select:"))
+    app.add_handler(CallbackQueryHandler(on_model_page, pattern=r"^model_page:"))
     app.add_handler(CallbackQueryHandler(on_engine_carry, pattern=r"^engine_carry:"))
     app.add_handler(CallbackQueryHandler(on_account_select, pattern=r"^account_select:"))
     app.add_handler(CallbackQueryHandler(on_ask_answer, pattern=r"^ask:"))

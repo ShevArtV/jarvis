@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
+from engines.accounts import CURRENT_ACCOUNT, MAIN_ACCOUNT, account_names, engine_account_scope
 from engines.model_cache import cached_models, prewarm
 
 
@@ -80,12 +81,28 @@ class BaseEngine:
         """Опросить CLI/конфиг о доступных моделях (блокирует)."""
         return []
 
+    def _cache_key(self) -> str:
+        """Ключ кэша: у каждого аккаунта движка свой список моделей."""
+        current = CURRENT_ACCOUNT.get()
+        if current is None or current[0] != self.name or current[1] == MAIN_ACCOUNT:
+            return self.name
+        return f"{self.name}@{current[1]}"
+
     @property
     def models(self) -> list[str]:
-        return cached_models(self.name, self._discover_models, self.default_models)
+        """Модели аккаунта текущего хода (вне хода — основного аккаунта)."""
+        return cached_models(self._cache_key(), self._discover_models, self.default_models)
+
+    def models_for(self, account: str | None) -> list[str]:
+        """Модели конкретного аккаунта движка. Холодный кэш опрашивает CLI —
+        из async-кода звать через ``asyncio.to_thread``."""
+        with engine_account_scope(self.name, account):
+            return self.models
 
     def prewarm_models(self) -> None:
-        prewarm(self.name, self._discover_models, self.default_models)
+        for account in account_names(self.name):
+            with engine_account_scope(self.name, account):
+                prewarm(self._cache_key(), self._discover_models, self.default_models)
 
     def clear_stale_session_pidfile(self, session_id: str) -> None:
         """По умолчанию CLI не держит pidfile-локов — чистить нечего."""
