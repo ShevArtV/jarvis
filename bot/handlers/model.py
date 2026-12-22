@@ -1,8 +1,8 @@
 """Выбор модели топика: ``/model``.
 
 Список — полный набор моделей движка топика под его аккаунтом (у аккаунтов
-списки разные, см. engines/base.py). Смена модели сохраняет сессию. Кнопок
-у Telegram не больше 100 на сообщение, а у opencode моделей больше —
+списки разные, см. engines/base.py). Смена модели сохраняет сессию; живой
+процесс топика гасится — модель он получает один раз, при запуске. Кнопок у Telegram не больше 100 на сообщение, а у opencode моделей больше —
 поэтому список листается страницами.
 """
 
@@ -16,9 +16,15 @@ from telegram.error import BadRequest, TelegramError
 from telegram.ext import ContextTypes
 
 from bot.delivery import send_to_topic
+from bot.session_lanes import dialog_busy_reasons
 from bot.sessions import get_model, get_session, update_model_only
 from bot.topic_account import get_account
-from bot.topics import _key
+from bot.topics import (
+    _key,
+    _kill_persistent_worker,
+    persistent_spawn_locks,
+    persistent_workers,
+)
 from engines import get_engine_by_name
 from engines.model_cache import label_for
 
@@ -92,9 +98,35 @@ def _header(engine_name: str, account: str, current: str | None, total: int) -> 
     )
 
 
-def _set_model(key: tuple[int, int], engine_name: str, model: str | None) -> str:
-    update_model_only(key[0], key[1], model)
-    logger.info("model changed for key=%s engine=%s: -> %s", key, engine_name, model)
+def _busy_text(key: tuple[int, int]) -> str | None:
+    """Почему живой процесс нельзя погасить сейчас; None — можно.
+
+    Разовый процесс (oneshot) не мешает: он доработает на прежней модели,
+    а следующий ход возьмёт новую."""
+    spawn_lock = persistent_spawn_locks.get(key)
+    if spawn_lock is not None and spawn_lock.locked():
+        return "⚠️ Живой процесс топика запускается, модель не сменена. Повтори через несколько секунд."
+    if key not in persistent_workers:
+        return None
+    reasons = set(dialog_busy_reasons(key)) - {"oneshot"}
+    if not reasons:
+        return None
+    if reasons == {"background"}:
+        return (
+            "⚠️ В топике идёт фоновая работа, модель не сменена. Дождись её завершения "
+            "и повтори (или /new — новый сеанс, фоновая работа прервётся)."
+        )
+    return "⚠️ Топик занят активным запросом, модель не сменена. Дождись завершения или /stop, потом повтори."
+
+
+async def _set_model(key: tuple[int, int], engine_name: str, model: str | None) -> str:
+    if model != get_model(*key):
+        busy = _busy_text(key)
+        if busy:
+            return busy
+        update_model_only(key[0], key[1], model)
+        await _kill_persistent_worker(key, "модель сменена через /model")
+        logger.info("model changed for key=%s engine=%s: -> %s", key, engine_name, model)
     shown = model_label(model) if model else "по умолчанию"
     return f"Модель {engine_name}: {shown}.\nКонтекст сессии сохранён."
 
@@ -118,7 +150,7 @@ async def cmd_model(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if query:
         if query.lower() in ("default", "по умолчанию", DEFAULT_TOKEN):
-            await update.message.reply_text(_set_model(key, engine_name, None))
+            await update.message.reply_text(await _set_model(key, engine_name, None))
             return
         found = _match(models, query)
         if len(found) != 1:
@@ -127,7 +159,7 @@ async def cmd_model(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 "Открой /model без аргументов и выбери кнопкой."
             )
             return
-        await update.message.reply_text(_set_model(key, engine_name, found[0]))
+        await update.message.reply_text(await _set_model(key, engine_name, found[0]))
         return
     page = models.index(current) // PAGE_SIZE if current in models else 0
     await update.message.reply_text(
@@ -179,7 +211,7 @@ async def on_model_select(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             return
         chosen = models[idx]
     await _answer(query)
-    await _edit(update, key, _set_model(key, engine_name, chosen))
+    await _edit(update, key, await _set_model(key, engine_name, chosen))
 
 
 async def on_model_page(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
