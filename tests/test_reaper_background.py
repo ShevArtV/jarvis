@@ -132,7 +132,12 @@ class InstructionsChangeKeepsSessionTest(unittest.TestCase):
                         "WHERE chat_id = -1 AND thread_id = 7",
                         (str(cwd), "2000-01-01T00:00:00"),
                     )
-                (cwd / "AGENTS.md").write_text("new rules")
+                rules = cwd / "AGENTS.md"
+                rules.write_text("new rules")
+                # Метка файла на Windows точнее часов Python: без сдвига в прошлое
+                # файл бывает «новее» только что обновлённой метки сеанса.
+                past = time.time() - 60
+                os.utime(rules, (past, past))
 
                 sid2, _cwd, _eng, opened_new = sessions.ensure_active_session(-1, 7)
                 self.assertEqual(sid2, sid)
