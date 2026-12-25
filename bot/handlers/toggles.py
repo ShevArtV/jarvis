@@ -26,7 +26,12 @@ from bot.sessions import (
     set_mcp_playwright,
     set_persistent_for_engine,
 )
-from bot.settings import CLAUDE_CWD, CONTEXT_WARN_TOKENS, DONE_CONFIRM_ON_DONE
+from bot.settings import (
+    CLAUDE_CWD,
+    CONTEXT_WARN_TOKENS,
+    DONE_CONFIRM_ON_DONE,
+    context_rotate_tokens,
+)
 from bot.topics import _key, _kill_persistent_worker
 from engines.session_usage import inspect_session_usage
 
@@ -393,7 +398,8 @@ async def _warn_large_context_if_needed(
                          key, engine_name, session_id)
         return
     tokens = usage.threshold_tokens
-    if tokens is None or tokens < CONTEXT_WARN_TOKENS:
+    # До порога топика сеанс и так закроется сам — раньше не предупреждаем.
+    if tokens is None or tokens < max(CONTEXT_WARN_TOKENS, context_rotate_tokens(key)):
         return
     try:
         await send_to_topic(

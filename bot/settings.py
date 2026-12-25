@@ -12,6 +12,7 @@ import re
 
 from config import BASE_DIR
 from engines import default_engine_name, get_engine_by_name
+from engines.topic_overrides import ROTATE_TOPICS_ENV, rotate_threshold
 
 
 def int_env(name: str, default: int) -> int:
@@ -53,6 +54,13 @@ CONTEXT_WARN_TOKENS = int_env("JARVIS_CONTEXT_WARN_TOKENS", 150_000)
 # Ротация диалогового сеанса по размеру контекста. 0 — выкл. Дефолт 120k:
 # у Тимлида первый ход уже ~40k (system+tools), 100k менял бы сеанс слишком часто.
 CONTEXT_ROTATE_TOKENS = int_env("JARVIS_CONTEXT_ROTATE_TOKENS", 120_000)
+
+
+def context_rotate_tokens(key: tuple[int, int]) -> int:
+    """Порог ротации топика: свой из JARVIS_CONTEXT_ROTATE_TOPICS либо общий."""
+    return rotate_threshold(os.environ.get(ROTATE_TOPICS_ENV), key, CONTEXT_ROTATE_TOKENS)
+
+
 # Сколько последних диалоговых реплик подставить в первый prompt нового сеанса
 # (без LLM-сводки). Уведомления QW в seed не входят.
 SESSION_SEED_MESSAGES = int_env("JARVIS_SESSION_SEED_MESSAGES", 8)

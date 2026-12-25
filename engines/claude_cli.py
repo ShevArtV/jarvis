@@ -11,6 +11,7 @@ from pathlib import Path
 
 from engines.mcp_config_file import write_mcp_config
 from engines.tool_steps import _tool_step
+from engines.topic_overrides import claude_settings_flags
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,7 @@ def _accumulate_assistant_event(
             )
 
 def _claude_command(
+    key: tuple[int, int],
     session_flags: list[str],
     model: str | None,
     system_prefix: str | None,
@@ -136,6 +138,7 @@ def _claude_command(
         "--verbose",
         "--append-system-prompt-file", prompt_file,
         *mcp_flags,
+        *claude_settings_flags(key),
         *model_flags,
         *session_flags,
     ]

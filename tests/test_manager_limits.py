@@ -77,6 +77,14 @@ class ManagerLimitsTest(unittest.TestCase):
                 tuple(row.values()),
             )
 
+    def test_topic_threshold_overrides_common(self) -> None:
+        with (self.root / ".env").open("a", encoding="utf-8") as env:
+            env.write(f"JARVIS_CONTEXT_ROTATE_TOPICS={CHAT}:1=160000\n")
+        self.add_topic(2, "claude", "work")
+        for thread, expected in ((1, 160_000), (2, 90_000)):
+            result = self.call(thread)
+            self.assertEqual(result["context"]["reset_threshold"], expected)
+
     def call(self, thread=None, fetched=None, **kwargs):
         self.accounts = []
 

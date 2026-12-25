@@ -18,6 +18,7 @@ from engines.accounts import (
 from engines.limits_cache import Snapshot, get_limits
 from engines.limits_verdict import Thresholds, decide, is_expired
 from engines.session_usage import inspect_session_usage
+from engines.topic_overrides import ROTATE_TOPICS_ENV, rotate_threshold
 from mcp_server import common
 from mcp_server.caller import caller_topic
 from mcp_server.common import mcp
@@ -158,7 +159,7 @@ def _limits_view(item: Snapshot, age: timedelta | None, now: datetime) -> dict[s
 
 
 def _context_view(topic: dict[str, Any], engine: str, account: str) -> dict[str, Any]:
-    threshold = _rotate_threshold()
+    threshold = _rotate_threshold((topic["chat_id"], topic["thread_id"]))
     with engine_account_scope(engine, account):
         usage = inspect_session_usage(
             engine, topic["session_id"] or "", topic["cwd"], common._DB_PATH,
@@ -183,10 +184,10 @@ def _context_view(topic: dict[str, Any], engine: str, account: str) -> dict[str,
     return view
 
 
-def _rotate_threshold() -> int:
-    """Тот же разбор, что в bot.settings: негодное значение — дефолт; 0 — выключено."""
+def _rotate_threshold(key: tuple[int, int]) -> int:
+    """Тот же разбор, что в bot.settings: порог топика, иначе общий; 0 — выключено."""
     try:
         value = int(common._env_or_dotenv("JARVIS_CONTEXT_ROTATE_TOKENS") or DEFAULT_ROTATE_TOKENS)
     except ValueError:
-        return DEFAULT_ROTATE_TOKENS
-    return max(0, value)
+        value = DEFAULT_ROTATE_TOKENS
+    return rotate_threshold(common._env_or_dotenv(ROTATE_TOPICS_ENV), key, max(0, value))

@@ -204,7 +204,7 @@ class ClaudeEngine(BaseEngine):
             return missing_cwd_result(effective_cwd, session_id)
 
         cmd, mcp_config = _claude_command(
-            session_flags, model, system_prefix, mcp_playwright, mcp_topic_role,
+            key, session_flags, model, system_prefix, mcp_playwright, mcp_topic_role,
         )
         try:
             try:
