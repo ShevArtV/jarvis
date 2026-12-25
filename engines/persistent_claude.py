@@ -191,7 +191,7 @@ async def start_persistent(
     без пересоздания."""
     resume_mode, session_flags = ClaudeEngine()._session_flags(session_id, cwd)
     cmd, mcp_config = _claude_command(
-        session_flags, model, system_prefix, mcp_playwright, mcp_topic_role,
+        key, session_flags, model, system_prefix, mcp_playwright, mcp_topic_role,
         input_format="stream-json",
     )
     logger.info(

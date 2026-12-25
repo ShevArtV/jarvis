@@ -268,7 +268,7 @@ class KimiCursorUsageTest(unittest.TestCase):
 
         with patch("engines.session_usage.Path.home", return_value=Path(tmp.name)):
             usage = inspect_session_usage("cursor", sid, None)
-            over = context_over_rotate("cursor", sid, None)
+            over = context_over_rotate("cursor", sid, None, 120_000)
         self.assertEqual(usage.estimated_tokens, 100)
         self.assertTrue(usage.is_estimate)
         # 100 << 120k порога

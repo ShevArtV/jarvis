@@ -15,9 +15,9 @@ from datetime import datetime, timedelta
 from bot.asks import get_pending_ask
 from bot.db import _db
 from bot.settings import (
-    CONTEXT_ROTATE_TOKENS,
     NOTIFY_IDLE_MINUTES,
     SESSION_SEED_MESSAGES,
+    context_rotate_tokens,
 )
 from bot.timeutil import utcnow
 from bot.topics import active_procs, load_message_context, persistent_workers
@@ -342,9 +342,11 @@ def build_notify_reply_seed(
     return "\n\n".join(parts)
 
 
-def context_over_rotate(engine_name: str, session_id: str, cwd: str | None) -> bool | None:
+def context_over_rotate(
+    engine_name: str, session_id: str, cwd: str | None, threshold: int,
+) -> bool | None:
     """True — пора ротировать; False — ещё нет; None — размер неизвестен (cursor/kimi)."""
-    if CONTEXT_ROTATE_TOKENS <= 0:
+    if threshold <= 0:
         return False
     engine = (engine_name or "").strip().lower()
     if engine not in ROTATE_ENGINES:
@@ -358,7 +360,7 @@ def context_over_rotate(engine_name: str, session_id: str, cwd: str | None) -> b
     tokens = usage.threshold_tokens
     if tokens is None:
         return None
-    return tokens >= CONTEXT_ROTATE_TOKENS
+    return tokens >= threshold
 
 
 def plan_dialog_rotate(
@@ -371,7 +373,9 @@ def plan_dialog_rotate(
     Ошибка БД/usage → ``noop``: ход не роняем.
     """
     try:
-        over = context_over_rotate(engine_name, session_id, cwd)
+        over = context_over_rotate(
+            engine_name, session_id, cwd, context_rotate_tokens(key),
+        )
         pending = get_rotate_pending(*key)
         if over is None:
             return "noop"

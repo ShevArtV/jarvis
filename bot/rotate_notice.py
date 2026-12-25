@@ -11,7 +11,7 @@ import logging
 from bot.db import _db
 from bot.session_lanes import get_rotate_reasons
 from bot.sessions import get_session
-from bot.settings import CONTEXT_ROTATE_TOKENS
+from bot.settings import context_rotate_tokens
 from bot.topic_account import get_account
 from engines.accounts import engine_account_scope
 from engines.background_work import has_background_work
@@ -61,7 +61,7 @@ def _notice_for(worker, key: tuple[int, int]) -> tuple[str, str | None]:
         return session_id, (
             "[SYSTEM NOTE: сброс контекста отложен — ещё работают твои фоновые "
             f"субагенты или команды. Контекст: {size if size is not None else 'неизвестно'} из "
-            f"{CONTEXT_ROTATE_TOKENS} токенов. Новых субагентов не запускай, запиши "
+            f"{context_rotate_tokens(key)} токенов. Новых субагентов не запускай, запиши "
             "состояние работы: когда текущие закончат, сеанс закроется.]"
         )
     except Exception:
