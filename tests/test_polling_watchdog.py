@@ -44,6 +44,26 @@ class PollingWatchdogTest(unittest.IsolatedAsyncioTestCase):
                 await task
             ex.assert_not_called()
 
+    async def test_cancel_during_successful_probe_stops(self):
+        """Отмена, совпавшая с ответом getMe, не теряется (Python 3.11)."""
+        calls = 0
+
+        async def ok():
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise AssertionError("сторож пережил отмену")
+            asyncio.get_running_loop().call_soon(task.cancel)
+            return object()
+
+        with patch.dict(os.environ, {"JARVIS_POLL_WATCHDOG": "1"}), \
+                patch("bot.workers._env_int", return_value=0.01), \
+                patch("bot.workers.os._exit", side_effect=_ExitCalled):
+            task = asyncio.create_task(polling_watchdog(_app(ok)))
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertEqual(calls, 1)
+
     async def test_disabled_by_env(self):
         async def boom():
             raise RuntimeError("telegram unreachable")
