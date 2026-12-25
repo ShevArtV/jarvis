@@ -50,7 +50,11 @@ class SessionUsage:
         return self.context_tokens is None and self.estimated_tokens is not None
 
 
-def inspect_session_usage(engine: str, session_id: str, cwd: str | None) -> SessionUsage:
+def inspect_session_usage(
+    engine: str, session_id: str, cwd: str | None, db_path: Path | None = None,
+) -> SessionUsage:
+    """``db_path`` — БД бота для оценки cursor. MCP-сервер передаёт её явно:
+    импорт ``bot.db`` поднял бы весь .env в его окружение."""
     engine = (engine or "").strip().lower()
     if engine == "claude":
         return _inspect_claude(session_id, cwd)
@@ -61,7 +65,7 @@ def inspect_session_usage(engine: str, session_id: str, cwd: str | None) -> Sess
     if engine == "kimi":
         return _inspect_kimi(session_id, cwd)
     if engine == "cursor":
-        return _inspect_cursor(session_id, cwd)
+        return _inspect_cursor(session_id, cwd, db_path)
     return SessionUsage(engine=engine, session_id=session_id, source="unknown")
 
 
@@ -485,14 +489,16 @@ def _cursor_store_text_chars(db_path: Path) -> int | None:
     return total
 
 
-def _estimate_cursor_from_messages_log(session_id: str) -> tuple[int | None, str | None]:
+def _estimate_cursor_from_messages_log(
+    session_id: str, bot_db: Path | None = None,
+) -> tuple[int | None, str | None]:
     """Fallback: сумма символов ходов топика с session_started_at / 4."""
     try:
-        from bot.db import DB_PATH, connect
-    except Exception:  # noqa: BLE001 — оценка best-effort, сбой = нет оценки
-        return None, None
-    try:
-        conn = connect(DB_PATH)
+        if bot_db is not None:
+            conn = sqlite3.connect(bot_db)
+        else:
+            from bot.db import DB_PATH, connect
+            conn = connect(DB_PATH)
     except Exception:  # noqa: BLE001 — оценка best-effort, сбой = нет оценки
         return None, None
     try:
@@ -518,7 +524,9 @@ def _estimate_cursor_from_messages_log(session_id: str) -> tuple[int | None, str
         conn.close()
 
 
-def _inspect_cursor(session_id: str, cwd: str | None) -> SessionUsage:
+def _inspect_cursor(
+    session_id: str, cwd: str | None, bot_db: Path | None = None,
+) -> SessionUsage:
     """ACP ``session/update`` usage не отдаёт; оценка по тексту store.db или журналу."""
     usage = SessionUsage(engine="cursor", session_id=session_id, source="cursor-estimate")
     if session_id.startswith("placeholder-"):
@@ -553,7 +561,7 @@ def _inspect_cursor(session_id: str, cwd: str | None) -> SessionUsage:
         )
         return usage
 
-    est, err = _estimate_cursor_from_messages_log(session_id)
+    est, err = _estimate_cursor_from_messages_log(session_id, bot_db)
     if est is not None:
         usage.estimated_tokens = est
         usage.source = "cursor-messages-log-estimate"

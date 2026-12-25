@@ -538,7 +538,10 @@ async def polling_watchdog(app: Application) -> None:
     fails = 0
     while True:
         try:
-            await asyncio.wait_for(app.bot.get_me(), timeout=probe_timeout)
+            # Не wait_for: на Python 3.11 он проглатывает отмену, пришедшую в
+            # момент, когда get_me уже ответил, и сторож не останавливается.
+            async with asyncio.timeout(probe_timeout):
+                await app.bot.get_me()
             if fails:
                 logger.info("polling_watchdog: связь с Telegram восстановилась")
             fails = 0

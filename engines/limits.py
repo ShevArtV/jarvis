@@ -13,17 +13,22 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from engines.accounts import current_dir
+from engines.limits_http import (
+    API_ERROR,
+    NO_LOGIN,
+    NO_WINDOWS,
+    NOT_TRACKED,
+    LimitError,
+    reason_of,
+)
+from engines.limits_http import fetch_json as _fetch_json
 from engines.session_usage import _codex_sessions_root
-
-HTTP_TIMEOUT = 15.0
 
 CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 CODEX_USAGE_URL = "https://chatgpt.com/backend-api/codex/usage"
@@ -36,6 +41,8 @@ class LimitWindow:
     used_percent: float | None
     resets_at: datetime | None = None  # timezone-aware UTC, если известно
     note: str | None = None
+    seconds: int | None = None  # длина окна, если известна
+    scope: str | None = None  # окно не общее: модель (opus) или отдельный лимит
 
 
 @dataclass
@@ -46,29 +53,7 @@ class EngineLimits:
     fetched_at: datetime | None = None  # когда данные были собраны CLI (для кэша claude)
     note: str | None = None  # если данных нет — причина
     live: bool = False  # True — свежий ответ API, False — локальный фолбэк
-
-
-def _fetch_json(
-    url: str, headers: dict[str, str], body: bytes | None = None
-) -> tuple[Any, str | None]:
-    """GET (или POST, если передан ``body``) с готовыми заголовками. Возвращает
-    ``(payload, error)`` — ровно одно из двух непусто. Наружу не бросает ничего."""
-    req = urllib.request.Request(
-        url, data=body, headers=headers, method="GET" if body is None else "POST"
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
-            return json.loads(resp.read().decode("utf-8")), None
-    except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            return None, f"API отклонил токен (HTTP {exc.code})"
-        return None, f"API ответил HTTP {exc.code}"
-    except urllib.error.URLError as exc:
-        return None, f"сеть недоступна: {exc.reason}"
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return None, "API вернул не-JSON"
-    except Exception as exc:  # noqa: BLE001 — команда статуса не должна падать
-        return None, f"{type(exc).__name__}: {exc}"
+    reason: str | None = None  # код из engines.limits_http, если живых данных нет
 
 
 def _claude_config_path() -> Path:
@@ -87,18 +72,21 @@ def _claude_credentials_path() -> Path:
     )
 
 
+FIVE_HOURS = 5 * 3600
+SEVEN_DAYS = 7 * 86400
+
 CLAUDE_WINDOW_NAMES = (
-    ("five_hour", "5 часов"),
-    ("seven_day", "7 дней"),
-    ("seven_day_opus", "7 дней · opus"),
-    ("seven_day_sonnet", "7 дней · sonnet"),
+    ("five_hour", "5 часов", FIVE_HOURS, None),
+    ("seven_day", "7 дней", SEVEN_DAYS, None),
+    ("seven_day_opus", "7 дней · opus", SEVEN_DAYS, "opus"),
+    ("seven_day_sonnet", "7 дней · sonnet", SEVEN_DAYS, "sonnet"),
 )
 
 
 def _claude_windows(source: dict[str, Any]) -> list[LimitWindow]:
     """Окна из ответа /api/oauth/usage или из кэша — форма у них одинаковая."""
     windows: list[LimitWindow] = []
-    for key, name in CLAUDE_WINDOW_NAMES:
+    for key, name, seconds, scope in CLAUDE_WINDOW_NAMES:
         window = source.get(key)
         if not isinstance(window, dict):
             continue
@@ -107,6 +95,8 @@ def _claude_windows(source: dict[str, Any]) -> list[LimitWindow]:
                 name=name,
                 used_percent=_as_float(window.get("utilization")),
                 resets_at=_parse_iso(window.get("resets_at")),
+                seconds=seconds,
+                scope=scope,
             )
         )
     return windows
@@ -136,26 +126,28 @@ def claude_limits() -> EngineLimits:
             result.fetched_at = datetime.now(UTC)
             if not result.windows:
                 result.note = "API ответил, но знакомых окон в ответе нет"
+                result.reason = NO_WINDOWS
             return result
         token_error = error
     fallback = _claude_limits_from_cache()
     fallback.note = "; ".join(x for x in (token_error, fallback.note) if x) or None
+    fallback.reason = reason_of(token_error)
     return fallback
 
 
 def _claude_token() -> tuple[str | None, str | None]:
     path = _claude_credentials_path()
     if not path.is_file():
-        return None, f"{path} не найден"
+        return None, LimitError(f"{path} не найден", NO_LOGIN)
     try:
         with path.open("r", encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, json.JSONDecodeError) as exc:
-        return None, f"не удалось прочитать {path}: {exc}"
+        return None, LimitError(f"не удалось прочитать {path}: {exc}", API_ERROR)
     oauth = data.get("claudeAiOauth")
     token = oauth.get("accessToken") if isinstance(oauth, dict) else None
     if not isinstance(token, str) or not token:
-        return None, "в credentials нет claudeAiOauth.accessToken"
+        return None, LimitError("в credentials нет claudeAiOauth.accessToken", NO_LOGIN)
     return token, None
 
 
@@ -257,18 +249,18 @@ def _codex_token() -> tuple[str | None, str | None, str | None]:
     """``(access_token, account_id, error)``."""
     path = _codex_auth_path()
     if not path.is_file():
-        return None, None, f"{path} не найден"
+        return None, None, LimitError(f"{path} не найден", NO_LOGIN)
     try:
         with path.open("r", encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, json.JSONDecodeError) as exc:
-        return None, None, f"не удалось прочитать {path}: {exc}"
+        return None, None, LimitError(f"не удалось прочитать {path}: {exc}", API_ERROR)
     tokens = data.get("tokens")
     if not isinstance(tokens, dict):
-        return None, None, "в auth.json нет секции tokens"
+        return None, None, LimitError("в auth.json нет секции tokens", NO_LOGIN)
     token = tokens.get("access_token")
     if not isinstance(token, str) or not token:
-        return None, None, "в auth.json нет tokens.access_token"
+        return None, None, LimitError("в auth.json нет tokens.access_token", NO_LOGIN)
     account_id = tokens.get("account_id")
     return token, account_id if isinstance(account_id, str) else None, None
 
@@ -299,6 +291,8 @@ def _codex_api_windows(payload: dict[str, Any]) -> list[LimitWindow]:
                         datetime.fromtimestamp(reset_at, tz=UTC)
                         if isinstance(reset_at, (int, float)) else None
                     ),
+                    seconds=_as_int(window.get("limit_window_seconds")),
+                    scope=suffix or None,
                 )
             )
 
@@ -346,10 +340,12 @@ def codex_limits() -> EngineLimits:
             result.fetched_at = datetime.now(UTC)
             if not result.windows:
                 result.note = "API ответил, но окон лимитов в ответе нет"
+                result.reason = NO_WINDOWS
             return result
         token_error = error
     fallback = _codex_limits_from_rollouts()
     fallback.note = "; ".join(x for x in (token_error, fallback.note) if x) or None
+    fallback.reason = reason_of(token_error)
     return fallback
 
 
@@ -392,6 +388,7 @@ def _codex_limits_from_rollouts() -> EngineLimits:
     # команда врала бы «данных нет» при заполненных процентах выше по файлу.
     # Поэтому храним последний НЕПУСТОЙ набор по каждому limit_id.
     by_limit: dict[str, dict[str, Any]] = {}
+    row_time: Any = None
     seen_any = False
     try:
         with latest_path.open("r", encoding="utf-8", errors="replace") as fh:
@@ -412,6 +409,7 @@ def _codex_limits_from_rollouts() -> EngineLimits:
                     continue
                 limit_id = str(found.get("limit_id") or "")
                 by_limit[limit_id] = found
+                row_time = row.get("timestamp")
     except OSError as exc:
         result.note = f"не удалось прочитать {latest_path}: {exc}"
         return result
@@ -423,6 +421,7 @@ def _codex_limits_from_rollouts() -> EngineLimits:
         )
         return result
 
+    result.fetched_at = _parse_iso(row_time)
     multi = len(by_limit) > 1
     for limit_id, rate_limits in by_limit.items():
         for key in ("primary", "secondary"):
@@ -442,6 +441,8 @@ def _codex_limits_from_rollouts() -> EngineLimits:
                         if isinstance(resets_at, (int, float))
                         else None
                     ),
+                    seconds=(_as_int(window.get("window_minutes")) or 0) * 60 or None,
+                    scope=limit_id if limit_id not in ("", "codex") else None,
                 )
             )
 
@@ -451,7 +452,10 @@ def _codex_limits_from_rollouts() -> EngineLimits:
 
 
 def opencode_limits() -> EngineLimits:
-    return EngineLimits(engine="opencode", note="лимиты подписки opencode не отслеживаются")
+    return EngineLimits(
+        engine="opencode", reason=NOT_TRACKED,
+        note="лимиты подписки opencode не отслеживаются",
+    )
 
 
 def _cursor_auth_path() -> Path:
@@ -468,15 +472,15 @@ def _cursor_auth_path() -> Path:
 def _cursor_token() -> tuple[str | None, str | None]:
     path = _cursor_auth_path()
     if not path.is_file():
-        return None, f"{path} не найден (cursor-agent login)"
+        return None, LimitError(f"{path} не найден (cursor-agent login)", NO_LOGIN)
     try:
         with path.open("r", encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, json.JSONDecodeError) as exc:
-        return None, f"не удалось прочитать {path}: {exc}"
+        return None, LimitError(f"не удалось прочитать {path}: {exc}", API_ERROR)
     token = data.get("accessToken") if isinstance(data, dict) else None
     if not isinstance(token, str) or not token:
-        return None, "в auth.json нет accessToken"
+        return None, LimitError("в auth.json нет accessToken", NO_LOGIN)
     return token, None
 
 
@@ -519,6 +523,9 @@ def cursor_limits() -> EngineLimits:
             {
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
+                # Со стандартным User-Agent Python Cloudflare отбивает запрос
+                # с кодом 1010.
+                "User-Agent": "Jarvis (limits)",
                 "Connect-Protocol-Version": "1",
             },
             body=b"{}",
@@ -530,13 +537,18 @@ def cursor_limits() -> EngineLimits:
             result.fetched_at = datetime.now(UTC)
             if not result.windows:
                 result.note = "API ответил, но planUsage в ответе нет"
+                result.reason = NO_WINDOWS
             return result
     result.note = error
+    result.reason = reason_of(error)
     return result
 
 
 def kimi_limits() -> EngineLimits:
-    return EngineLimits(engine="kimi", note="лимиты подписки kimi не отслеживаются")
+    return EngineLimits(
+        engine="kimi", reason=NOT_TRACKED,
+        note="лимиты подписки kimi не отслеживаются",
+    )
 
 
 def all_limits() -> list[EngineLimits]:
@@ -544,6 +556,11 @@ def all_limits() -> list[EngineLimits]:
         claude_limits(), codex_limits(), opencode_limits(),
         cursor_limits(), kimi_limits(),
     ]
+
+
+def _as_int(value: Any) -> int | None:
+    number = _as_float(value)
+    return None if number is None else int(number)
 
 
 def _as_float(value: Any) -> float | None:

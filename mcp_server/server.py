@@ -18,6 +18,7 @@ BUILTIN_TOOL_MODULES = (
     "mcp_server.tools.topics",
     "mcp_server.tools.jobs",
     "mcp_server.tools.asks",
+    "mcp_server.tools.limits",
 )
 
 

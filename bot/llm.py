@@ -23,6 +23,7 @@ from bot.topic_account import get_account
 from bot.topics import active_procs, resolve_topic_role, spawn_procs
 from engines import Engine, ensure_engine_tools
 from engines.accounts import engine_account_scope
+from engines.process_control import topic_env_scope
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,9 @@ def build_system_prefix(
             f"Твой топик: chat_id={key[0]}, thread_id={key[1]}. Сессия живёт один "
             "сеанс и не помнит прошлые — но переписка топика сохраняется. Если "
             "нужен контекст прошлых разговоров, подними его сам через MCP-инструмент "
-            f"manager_inbox(chat_id={key[0]}, thread_id={key[1]})."
+            f"manager_inbox(chat_id={key[0]}, thread_id={key[1]}). Перед крупной "
+            "работой и запуском субагентов проверь остаток лимита и размер своего "
+            f"контекста: manager_limits(chat_id={key[0]}, thread_id={key[1]})."
         )
     lines.append(
         "Ответ уходит в Telegram как Rich Message (Markdown): заголовки ##, таблицы, "
@@ -122,7 +125,7 @@ async def call_llm_stream(
         effective_cwd, mcp_playwright, key=key,
     )
 
-    with engine_account_scope(engine.name, get_account(*key)):
+    with engine_account_scope(engine.name, get_account(*key)), topic_env_scope(key):
         ok, final_text, sid_after, actual_model = await engine.call_stream(
             session_id=session_id,
             prompt=prompt,

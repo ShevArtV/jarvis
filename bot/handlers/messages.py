@@ -37,6 +37,7 @@ from bot.llm import (
     reply_visible_text,
 )
 from bot.rich_message import get_rich_message, rich_message_files, rich_message_to_markdown
+from bot.rotate_notice import submit_with_rotate_notice
 from bot.session_lanes import (
     build_dialog_seed,
     dialog_busy_reasons,
@@ -83,6 +84,7 @@ from engines import engine_model_scope, get_engine_by_name
 from engines.accounts import engine_account_scope
 from engines.background_work import capture_baseline
 from engines.persistent import describe_error, persistent_timeout, start_persistent
+from engines.process_control import topic_env_scope
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +136,7 @@ async def _maybe_rotate_dialog(
         if action == "noop":
             return
         if action == "defer":
-            set_rotate_pending(*key, True)
+            set_rotate_pending(*key, True, dialog_busy_reasons(key))
             return
         close_session(*key)
         set_rotate_pending(*key, False)
@@ -279,7 +281,14 @@ async def _get_or_start_persistent_worker(chat, thread_id: int, key: tuple[int, 
             # Контекст перерос порог; worker ещё жив (раньше нельзя было убить).
             # Без close_session ensure_active_session вернёт тот же раздутый id
             # (opened_new=False) — seed не подставится.
-            if not dialog_busy_reasons(key):
+            busy_reasons = dialog_busy_reasons(key)
+            if "turn" in busy_reasons:
+                # Посреди хода обычная команда неотличима от фоновой —
+                # причину оставляем с последней границы хода.
+                pass
+            elif busy_reasons:
+                set_rotate_pending(*key, True, busy_reasons)
+            else:
                 await _kill_persistent_worker(key, "context rotate")
                 close_session(*key)
                 set_rotate_pending(*key, False)
@@ -316,7 +325,7 @@ async def _get_or_start_persistent_worker(chat, thread_id: int, key: tuple[int, 
         effective_cwd = cwd or CLAUDE_CWD
         system_prefix = build_system_prefix(effective_cwd, mcp_playwright, key=key)
 
-        with engine_account_scope(engine_name, get_account(*key)):
+        with engine_account_scope(engine_name, get_account(*key)), topic_env_scope(key):
             worker = await start_persistent(
                 engine_name, key=key, session_id=session_id, cwd=effective_cwd, model=model,
                 system_prefix=system_prefix, mcp_playwright=mcp_playwright,
@@ -398,7 +407,9 @@ async def _handle_persistent_message(
     exclusive = exclusive or allow_silent
     notified_wait = False
     while True:
-        is_new, fut = await worker.submit(prompt, exclusive=exclusive)
+        is_new, fut = await submit_with_rotate_notice(
+            worker, key, prompt, exclusive=exclusive,
+        )
         if fut is not None:
             break
         if not exclusive and not notified_wait:
