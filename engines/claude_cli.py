@@ -4,12 +4,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import tempfile
 from pathlib import Path
 
+from engines.mcp_config_file import write_mcp_config
 from engines.tool_steps import _tool_step
 
 logger = logging.getLogger(__name__)
@@ -45,7 +45,10 @@ def _system_prompt_file(text: str) -> str:
 
 
 def _mcp_config_flags(mcp_playwright: bool, mcp_topic_role: str | None) -> list[str]:
-    """``--mcp-config <inline-json>`` для per-invocation MCP-серверов.
+    """``--mcp-config <файл>`` для per-invocation MCP-серверов.
+
+    Файл, а не inline-JSON: в серверах токены, а argv видно в ``ps``. Удаляет
+    его вызывающий, когда процесс завершится (engines.mcp_config_file).
 
     Без ``--strict-mcp-config`` — конфиг аддитивен к глобальному Manager MCP.
     Пустой список, если дополнительных серверов нет.
@@ -73,8 +76,8 @@ def _mcp_config_flags(mcp_playwright: bool, mcp_topic_role: str | None) -> list[
 
     if not servers:
         return []
-    config = {"mcpServers": servers}
-    return ["--mcp-config", json.dumps(config, ensure_ascii=False)]
+    path = write_mcp_config(servers)
+    return ["--mcp-config", path] if path else []
 
 def _accumulate_assistant_event(
     ev: dict, buffer_intermediate: list[str], cwd: str | None = None,
@@ -104,9 +107,12 @@ def _claude_command(
     mcp_playwright: bool,
     mcp_topic_role: str | None,
     input_format: str = "text",
-) -> list[str]:
-    """argv claude. ``input_format`` — "text" для разового вызова (prompt в
-    stdin целиком), "stream-json" для живого процесса /persistent."""
+) -> tuple[list[str], str | None]:
+    """argv claude и временный файл MCP — его удаляет вызывающий через
+    ``remove_mcp_config``, когда процесс завершится.
+
+    ``input_format`` — "text" для разового вызова (prompt в stdin целиком),
+    "stream-json" для живого процесса /persistent."""
     model_flags = ["--model", model] if model else []
 
     # Системный канал claude: FILE-маркер + (опц.) общий [SYSTEM:]-блок.
@@ -115,20 +121,22 @@ def _claude_command(
     append_system = APPEND_SYSTEM_PROMPT
     if system_prefix:
         append_system = f"{system_prefix}\n\n{APPEND_SYSTEM_PROMPT}"
+    prompt_file = _system_prompt_file(append_system)
 
     # Per-topic MCP injection via --mcp-config (аддитивно к глобальному
     # Manager MCP, без --strict-mcp-config).
     mcp_flags = _mcp_config_flags(mcp_playwright, mcp_topic_role)
 
-    return [
+    cmd = [
         CLAUDE_BIN, "--print",
         "--permission-mode", "bypassPermissions",
         "--disallowedTools", *CLAUDE_DISALLOWED_TOOLS,
         "--input-format", input_format,
         "--output-format", "stream-json",
         "--verbose",
-        "--append-system-prompt-file", _system_prompt_file(append_system),
+        "--append-system-prompt-file", prompt_file,
         *mcp_flags,
         *model_flags,
         *session_flags,
     ]
+    return cmd, mcp_flags[1] if mcp_flags else None

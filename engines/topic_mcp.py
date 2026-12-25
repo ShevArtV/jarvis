@@ -302,26 +302,22 @@ def create_codex_profile(role: str) -> tuple[str, Path] | None:
     return profile_name, path
 
 
-def codex_inline_config_flags(role: str) -> list[str]:
-    """``-c`` flags for Codex entry points that cannot use config profiles.
+def codex_thread_config(role: str) -> dict[str, Any]:
+    """``config`` for app-server ``thread/start`` and ``thread/resume``.
 
-    Only the persistent app-server needs this; it puts credentials into argv,
-    which is why ``create_codex_profile`` is preferred everywhere else.
+    The persistent app-server takes no config profiles; ``-c`` flags would put
+    credentials into argv, so they go over stdin with the thread parameters.
     """
-    flags: list[str] = []
+    config: dict[str, Any] = {}
     for spec in servers_for_role(role):
         table = f"mcp_servers.{spec['name']}"
-        flags.extend([
-            "-c", f"{table}.url={json.dumps(spec['url'], ensure_ascii=False)}",
-            "-c", f"{table}.enabled=true",
-        ])
+        config[f"{table}.url"] = spec["url"]
+        config[f"{table}.enabled"] = True
         if spec["headers"]:
-            header_items = ", ".join(
-                f"{key} = {json.dumps(str(value), ensure_ascii=False)}"
-                for key, value in spec["headers"].items()
-            )
-            flags.extend(["-c", f"{table}.http_headers={{ {header_items} }}"])
-    return flags
+            config[f"{table}.http_headers"] = {
+                key: str(value) for key, value in spec["headers"].items()
+            }
+    return config
 
 
 def cleanup_codex_profile(path: Path | None) -> None:

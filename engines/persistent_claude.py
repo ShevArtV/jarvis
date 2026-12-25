@@ -15,6 +15,7 @@ from engines.common import (
     IntermediateBuffer,
     iter_json_events,
 )
+from engines.mcp_config_file import remove_mcp_config
 from engines.process_control import spawn
 
 logger = logging.getLogger(__name__)
@@ -32,8 +33,9 @@ class PersistentClaudeWorker:
     """
 
     def __init__(self, key: tuple[int, int], proc: asyncio.subprocess.Process,
-                 session_id: str, cwd: str):
+                 session_id: str, cwd: str, mcp_config: str | None = None):
         self.key = key
+        self._mcp_config = mcp_config
         self.proc = proc
         self.session_id = session_id
         self.cwd = cwd
@@ -156,6 +158,7 @@ class PersistentClaudeWorker:
             logger.exception("persistent worker: read loop crashed key=%s", self.key)
         finally:
             self.dead = True
+            remove_mcp_config(self._mcp_config)
             await self._flush(force=True)
             # Процесс умер (краш/убили) во время хода — будим ожидающего, а не
             # вешаем его до CLAUDE_TIMEOUT.
@@ -187,7 +190,7 @@ async def start_persistent(
     ОДИН раз при старте процесса: все следующие реплики уходят в его stdin,
     без пересоздания."""
     resume_mode, session_flags = ClaudeEngine()._session_flags(session_id, cwd)
-    cmd = _claude_command(
+    cmd, mcp_config = _claude_command(
         session_flags, model, system_prefix, mcp_playwright, mcp_topic_role,
         input_format="stream-json",
     )
@@ -195,8 +198,12 @@ async def start_persistent(
         "persistent claude start: key=%s session=%s mode=%s cwd=%s",
         key, session_id, "resume" if resume_mode else "new", cwd,
     )
-    proc = await spawn(cmd, cwd=cwd, stdin=asyncio.subprocess.PIPE)
-    worker = PersistentClaudeWorker(key, proc, session_id, cwd)
+    try:
+        proc = await spawn(cmd, cwd=cwd, stdin=asyncio.subprocess.PIPE)
+    except BaseException:
+        remove_mcp_config(mcp_config)
+        raise
+    worker = PersistentClaudeWorker(key, proc, session_id, cwd, mcp_config)
     # Транскрипт остался у прежнего аккаунта — сеанс новый, контекст подставит бот.
     worker.fresh = not resume_mode and ClaudeEngine().session_in_other_account(session_id, cwd)
     worker.reader_task = asyncio.create_task(worker._read_loop())
