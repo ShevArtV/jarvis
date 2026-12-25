@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from bot import db as bot_db
 from engines import limits_cache
-from engines.accounts import CURRENT_ACCOUNT
+from engines.accounts import CURRENT_ACCOUNT, env_for_account
 from engines.limits import FIVE_HOURS, SEVEN_DAYS, EngineLimits, LimitWindow
 from engines.limits_http import AUTH_EXPIRED
 from engines.process_control import (
@@ -141,7 +141,7 @@ class ManagerLimitsTest(unittest.TestCase):
 
     def test_account_env_of_mcp_process_is_ignored(self) -> None:
         os.environ["JARVIS_ACCOUNTS"] = f"cursor:job={self.root}/job"
-        os.environ["XDG_CONFIG_HOME"] = f"{self.root}/job/xdg-config"
+        os.environ.update(env_for_account("cursor", self.root / "job"))
         self.call(1)
         self.assertNotIn("XDG_CONFIG_HOME", os.environ)
 
