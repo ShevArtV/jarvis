@@ -56,6 +56,16 @@ class VerdictTest(unittest.TestCase):
             decide([], now=NOW).text, "неизвестно, действует правило двух крупных дел",
         )
 
+    def test_week_ahead_of_pace_forbids_without_five_hours(self) -> None:
+        """Codex с одним недельным окном."""
+        self.assertEqual(code(week(99, elapsed=50)), FINISH_ONLY)
+        self.assertEqual(code(week(99, elapsed=50), stale=True), FINISH_ONLY)
+        self.assertEqual(code(week(100, elapsed=50)), URGENT_ONLY)
+        self.assertEqual(code(week(55, elapsed=50)), UNKNOWN)
+        expired = five(10, left=timedelta(minutes=-1))
+        self.assertEqual(code(expired, week(99, elapsed=50)), FINISH_ONLY)
+        self.assertNotIn("5 часов", decide([week(99)], now=NOW).why)
+
     def test_stale_data_can_forbid_but_not_permit(self) -> None:
         self.assertEqual(code(five(10), week(10), stale=True), UNKNOWN)
         self.assertEqual(code(five(70), week(10), stale=True), FINISH_ONLY)

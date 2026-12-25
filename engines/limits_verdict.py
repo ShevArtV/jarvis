@@ -88,25 +88,29 @@ def decide(
     spent = next((w for w in weeks if w.used_percent >= 100), None)
     if spent is not None:
         return Verdict(URGENT_ONLY, f"окно «{spent.name}» израсходовано полностью")
-    if five is None:
-        return Verdict(UNKNOWN, _no_five_hours(usable))
-    used = five.used_percent
-    if used > limits.urgent_from:
-        return Verdict(URGENT_ONLY, f"5 часов: {used:.0f}% — выше {limits.urgent_from:g}%")
-    if used >= limits.big_max:
+    if five is not None and five.used_percent > limits.urgent_from:
+        return Verdict(
+            URGENT_ONLY, f"5 часов: {five.used_percent:.0f}% — выше {limits.urgent_from:g}%",
+        )
+    if five is not None and five.used_percent >= limits.big_max:
         return Verdict(
             FINISH_ONLY,
-            f"5 часов: {used:.0f}% — от {limits.big_max:g}% до {limits.urgent_from:g}%",
+            f"5 часов: {five.used_percent:.0f}% — от {limits.big_max:g}% "
+            f"до {limits.urgent_from:g}%",
         )
 
+    # Темп недели запрещает и без пятичасового окна: у Codex его может не быть.
     paces = [(w, _elapsed_percent(w, now)) for w in weeks]
     for week, elapsed in paces:
         if elapsed is not None and week.used_percent > elapsed + limits.week_slack:
             return Verdict(
                 FINISH_ONLY,
-                f"5 часов: {used:.0f}%, но «{week.name}» впереди темпа: израсходовано "
+                f"окно «{week.name}» впереди темпа: израсходовано "
                 f"{week.used_percent:.0f}%, прошло {elapsed:.0f}% недели",
             )
+    if five is None:
+        return Verdict(UNKNOWN, _no_five_hours(usable))
+    used = five.used_percent
     if not paces or any(elapsed is None for _, elapsed in paces):
         return Verdict(UNKNOWN, f"5 часов: {used:.0f}%, но недельный темп неизвестен")
     if stale:

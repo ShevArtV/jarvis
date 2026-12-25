@@ -69,7 +69,11 @@ The system SHALL выдавать один из выводов `big_ok`, `finish
 - **THEN** вывод меняется на `finish_only` и `urgent_only` (`tests/test_limits_verdict.py::test_five_hour_thresholds`)
 
 ### Requirement: Verdict on incomplete data
-The system SHALL отвечать `unknown`, если у движка нет пятичасового окна. Данные старше 30 минут SHALL NOT давать `big_ok`. Окно отдельной модели SHALL учитываться только для топика на этой модели.
+Без пятичасового окна the system SHALL проверять недельное: впереди темпа — `finish_only`, израсходовано полностью — `urgent_only`, иначе `unknown`. Данные старше 30 минут SHALL NOT давать `big_ok`. Окно отдельной модели SHALL учитываться только для топика на этой модели.
+
+#### Scenario: Только недельное окно
+- **WHEN** у Codex одно недельное окно, израсходовано 99%, прошла половина недели
+- **THEN** вывод `finish_only` (`test_week_ahead_of_pace_forbids_without_five_hours`)
 
 #### Scenario: Старые данные
 - **WHEN** данные старше 30 минут
@@ -96,6 +100,17 @@ The system SHALL хранить причину отсрочки сброса и,
 #### Scenario: Job при отложенном сбросе
 - **WHEN** сброс отложен из-за субагентов и в топик приходит job
 - **THEN** `session_id` и отсрочка прежние, ход получает служебную строку (`test_job_does_not_drop_deferral_of_live_worker`)
+
+### Requirement: Dialog replicas reach the first turn
+Если при открытии нового сеанса топику обещаны последние реплики, the system SHALL отдавать их первым ходом нового сеанса — и сообщению, и job'у — ровно один раз.
+
+#### Scenario: Отложенный сброс выполняет job
+- **WHEN** субагенты закончили и первым в топик приходит job
+- **THEN** реплики уходят с job'ом, следующему сообщению не достаются (`tests/test_rotate_worker.py::test_job_takes_dialog_seed`)
+
+#### Scenario: Процесс умер до хода
+- **WHEN** процесс завершился раньше, чем job получил ход
+- **THEN** реплики ждут следующего хода (`test_dead_worker_returns_seed`)
 
 ### Requirement: Secrets stay private
 The system SHALL NOT включать токены в ответ, ошибки и логи. Из `.env` в окружение MCP-процесса SHALL попадать только `JARVIS_ACCOUNTS`; пороги читаются без записи в окружение.

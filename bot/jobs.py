@@ -131,7 +131,11 @@ async def _run_job_turn_persistent(
     Довесок растворился бы в чужом ходе: ответ ушёл бы тому, кто ход начал, и
     job остался бы без результата и нотиса инициатору. Поэтому ждём, пока
     текущий ход закончится."""
-    from bot.handlers.messages import _get_or_start_persistent_worker
+    from bot.handlers.messages import (
+        _get_or_start_persistent_worker,
+        _pending_dialog_seed,
+        _take_dialog_seed,
+    )
     from engines.persistent import describe_error
 
     try:
@@ -141,9 +145,16 @@ async def _run_job_turn_persistent(
         return False, f"Не удалось поднять живой процесс: {describe_error(exc)}"
     if worker is None:
         return False, "persistent для движка топика не действует — повтори задачу."
+    # Реплики обещаны топику при открытии сеанса: уходят первым же ходом, а не
+    # со следующим сообщением оператора.
+    seed = _take_dialog_seed(key)
+    if seed:
+        prompt = f"{seed}\n\n{prompt}"
     while True:
         await wait_turn_end(worker)
         if worker.dead:
+            if seed:  # хода не было — реплики ждут следующего
+                _pending_dialog_seed.setdefault(key, seed)
             return False, "Живой процесс завершился, не дождавшись хода job'а."
         # None — между ожиданием и submit начался отдельный ход триггера.
         _is_new, fut = await submit_with_rotate_notice(worker, key, prompt)
