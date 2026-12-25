@@ -1,6 +1,7 @@
 """Remote MCP servers attached per topic role.
 
-Jarvis knows service topic roles — ``secretary`` / ``teamlead`` — plus
+Jarvis knows service topic roles — ``secretary`` / ``teamlead`` / ``reviewer``
+(the latter falls back to ``teamlead`` credentials) — plus
 ``agent`` (every project/execution topic). The old ``manager`` role remains
 a compatibility alias for manager-level credentials. This module lets an external
 integration declare remote MCP servers whose credentials differ per role, so
@@ -52,11 +53,14 @@ HOME = Path.home()
 ROLE_MANAGER = "manager"
 ROLE_SECRETARY = "secretary"
 ROLE_TEAMLEAD = "teamlead"
+ROLE_REVIEWER = "reviewer"
 ROLE_AGENT = "agent"
-ROLES = (ROLE_MANAGER, ROLE_SECRETARY, ROLE_TEAMLEAD, ROLE_AGENT)
+ROLES = (ROLE_MANAGER, ROLE_SECRETARY, ROLE_TEAMLEAD, ROLE_REVIEWER, ROLE_AGENT)
 ROLE_COMPAT_ALIASES = {
     ROLE_SECRETARY: (ROLE_MANAGER,),
     ROLE_TEAMLEAD: (ROLE_MANAGER,),
+    # The review topic checks tasks for Teamlead and works with its credentials.
+    ROLE_REVIEWER: (ROLE_TEAMLEAD, ROLE_MANAGER),
 }
 
 _NAME_RE = re.compile(r"[A-Za-z0-9_-]+")

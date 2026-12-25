@@ -110,6 +110,8 @@ def resolve_topic_role(key: TopicKey) -> str:
         return "teamlead"
     if resolve_secretary_topic() == key:
         return "secretary"
+    if _resolve_topic_from_env("REVIEWER") == key:
+        return "reviewer"
     return "agent"
 
 

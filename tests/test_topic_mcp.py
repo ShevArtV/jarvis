@@ -142,8 +142,10 @@ class RoleResolutionTest(TopicMcpTestBase):
             with self._env(path):
                 secretary = topic_mcp.servers_for_role("secretary")
                 teamlead = topic_mcp.servers_for_role("teamlead")
+                reviewer = topic_mcp.servers_for_role("reviewer")
 
         self.assertEqual(secretary[0]["headers"]["Authorization"], "Bearer secretary-token")
+        self.assertEqual(reviewer[0]["headers"]["Authorization"], "Bearer teamlead-token")
         self.assertEqual(teamlead[0]["headers"]["Authorization"], "Bearer teamlead-token")
 
     def test_server_without_roles_applies_to_every_role(self) -> None:

@@ -18,6 +18,8 @@ SERVICE_ENV = {
     "JARVIS_SECRETARY_THREAD_ID",
     "JARVIS_TEAMLEAD_CHAT_ID",
     "JARVIS_TEAMLEAD_THREAD_ID",
+    "JARVIS_REVIEWER_CHAT_ID",
+    "JARVIS_REVIEWER_THREAD_ID",
 }
 
 
@@ -66,6 +68,19 @@ class ServiceTopicResolutionTest(unittest.TestCase):
             self.assertEqual(resolve_topic_role((-100, 2498)), "teamlead")
             self.assertEqual(resolve_topic_role((-100, 101)), "secretary")
             self.assertEqual(resolve_topic_role((-100, 9411)), "agent")
+
+    def test_reviewer_role_only_for_its_topic(self) -> None:
+        with clean_env(
+            JARVIS_TEAMLEAD_CHAT_ID="-100",
+            JARVIS_TEAMLEAD_THREAD_ID="2498",
+            JARVIS_REVIEWER_CHAT_ID="-100",
+            JARVIS_REVIEWER_THREAD_ID="2500",
+        ):
+            self.assertEqual(resolve_topic_role((-100, 2500)), "reviewer")
+            self.assertEqual(resolve_topic_role((-100, 2498)), "teamlead")
+            self.assertEqual(resolve_topic_role((-100, 9411)), "agent")
+        with clean_env():
+            self.assertEqual(resolve_topic_role((-100, 2500)), "agent")
 
     def test_teamlead_delivery_falls_back_to_secretary_without_role_change(self) -> None:
         with clean_env(
