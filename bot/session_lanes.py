@@ -60,18 +60,33 @@ def dialog_busy_reasons(key: tuple[int, int]) -> list[str]:
     return reasons
 
 
-def set_rotate_pending(chat_id: int, thread_id: int, pending: bool = True) -> None:
+def set_rotate_pending(
+    chat_id: int, thread_id: int, pending: bool = True, reasons: list[str] | None = None,
+) -> None:
+    """``reasons`` — почему закрытие отложено; их показывает ``manager_limits``."""
     try:
         with _db() as conn:
             conn.execute(
-                "UPDATE sessions SET rotate_pending = ? "
+                "UPDATE sessions SET rotate_pending = ?, rotate_reason = ? "
                 "WHERE chat_id = ? AND thread_id = ?",
-                (1 if pending else 0, chat_id, thread_id),
+                (1 if pending else 0, ",".join(reasons or []) or None,
+                 chat_id, thread_id),
             )
     except Exception:
         logger.exception(
             "set_rotate_pending failed chat=%s thread=%s", chat_id, thread_id,
         )
+
+
+def get_rotate_reasons(chat_id: int, thread_id: int) -> list[str]:
+    """Почему закрытие отложено; пусто — не отложено или причина не записана."""
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT rotate_reason FROM sessions "
+            "WHERE chat_id = ? AND thread_id = ? AND rotate_pending = 1",
+            (chat_id, thread_id),
+        ).fetchone()
+    return row[0].split(",") if row and row[0] else []
 
 
 def get_rotate_pending(chat_id: int, thread_id: int) -> bool:

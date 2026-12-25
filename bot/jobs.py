@@ -31,6 +31,7 @@ from bot.delivery import (
 from bot.formatting import _html_escape
 from bot.llm import call_llm_stream
 from bot.plugins import trigger_source
+from bot.rotate_notice import submit_with_rotate_notice
 from bot.sessions import (
     clear_pending_summary,
     ensure_active_session,
@@ -145,7 +146,7 @@ async def _run_job_turn_persistent(
         if worker.dead:
             return False, "Живой процесс завершился, не дождавшись хода job'а."
         # None — между ожиданием и submit начался отдельный ход триггера.
-        _is_new, fut = await worker.submit(prompt)
+        _is_new, fut = await submit_with_rotate_notice(worker, key, prompt)
         if fut is not None:
             break
     timeout = persistent_timeout(get_session(*key)[2])

@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from bot.db import _db
 from bot.settings import DEFAULT_ENGINE, DEFAULT_ENGINE_NAME, SESSION_IDLE_MINUTES
 from bot.timeutil import utcnow
+from bot.topics import persistent_workers
 from engines import get_engine_by_name
 
 logger = logging.getLogger(__name__)
@@ -240,6 +241,11 @@ def pop_instructions_note(chat_id: int, thread_id: int) -> str | None:
     return None
 
 
+def _has_live_worker(key: tuple[int, int]) -> bool:
+    worker = persistent_workers.get(key)
+    return worker is not None and not worker.dead and worker.proc.returncode is None
+
+
 def ensure_active_session(
     chat_id: int, thread_id: int,
 ) -> tuple[str, str | None, str, bool]:
@@ -267,6 +273,12 @@ def ensure_active_session(
 
     stale = _session_is_stale(row[0])
     rotate_pending = bool(row[3])
+    if row[0] is not None and _has_live_worker((chat_id, thread_id)):
+        # Ход уйдёт в живой процесс, а он работает в прежнем сеансе. Новый id
+        # здесь разошёлся бы с процессом: размер контекста не прочитать,
+        # отсрочка сброса потеряна. Закрывает и переоткрывает сеанс
+        # _get_or_start_persistent_worker — вместе с процессом.
+        stale = rotate_pending = False
     if not stale and not rotate_pending and _instructions_changed(row[1], row[2]):
         mark_session_start(chat_id, thread_id)
         _instructions_note_pending.add((chat_id, thread_id))

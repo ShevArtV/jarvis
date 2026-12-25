@@ -305,6 +305,11 @@ PLUGIN = Plugin(
   codex→`CODEX_HOME`, kimi→`KIMI_CODE_HOME`, cursor→`CURSOR_CONFIG_DIR`+`XDG_CONFIG_HOME=<dir>/xdg-config`,
   opencode→`XDG_{CONFIG,DATA,STATE}_HOME` под каталогом + `OPENCODE_CONFIG`. У cursor/opencode
   XDG наследуется дочерними процессами CLI — каталог аккаунта держите отдельным.
+- `JARVIS_LIMIT_BIG_MAX` (60), `JARVIS_LIMIT_URGENT_FROM` (85) — пороги пятичасового
+  окна в процентах для вывода `manager_limits`: ниже первого можно брать крупное,
+  между ними — только заканчивать начатое, выше второго — только срочное.
+  `JARVIS_LIMIT_WEEK_SLACK` (5) — на сколько процентных пунктов недельный расход
+  может обгонять прошедшую долю недели.
 - `CLAUDE_BIN` — путь к бинарю claude (по умолчанию `claude`).
 - `CODEX_BIN` — путь к бинарю codex (по умолчанию `codex`).
 - `OPENCODE_BIN` — путь к бинарю opencode (по умолчанию `opencode`).
@@ -758,6 +763,12 @@ mcp_servers.playwright.*` overrides при старте app-server; topic-MCP �
 - `/tokens` — оценка размера контекста текущей сессии.
 - `/usage` — остаток лимитов подписки claude и codex по локальным источникам
   (`engines/limits.py`); сети не требует, показывает то, что записал CLI.
+- `manager_limits` (MCP) — то же для агента: остаток лимита, размер контекста и
+  вывод, сколько работы можно брать (`engines/limits_cache.py`,
+  `engines/limits_verdict.py`). В отличие от `/usage`, спрашивает API движка.
+- Если сброс контекста по размеру отложен из-за фоновых субагентов, агент
+  получает об этом служебную строку в следующем ходе, раз за сеанс
+  (`bot/rotate_notice.py`). Оператору ничего не приходит, субагенты живут.
 - `scripts/session_tokens.py --chat-id <id> --thread-id <id>` — та же
   диагностика из shell. Можно также передать `--engine <name> --session-id <id>`.
 
@@ -838,6 +849,14 @@ Per-topic MCP — часть контракта `Engine.call_stream` (см.
   `cwd_contains`, `engine`, `limit`.
 - `manager_inbox` — лог сообщений одного топика. Параметры: `chat_id`,
   `thread_id`, `since` (ISO UTC), `limit`, `text_limit`, `direction`.
+- `manager_limits` — остаток лимита подписки и размер контекста топика. Параметры:
+  `thread_id`, `chat_id`; без них — вызывающий топик. Возвращает движок и аккаунт
+  топика, `verdict` (`big_ok`, `finish_only`, `urgent_only`, `unknown`), `limits`
+  (окна, источник `api` / `cache` / `cli_cache`, возраст данных) и `context`
+  (токены, порог сброса, отложен ли сброс и почему). Нет данных — `status:
+  "unknown"` и `reason`: `no_login`, `auth_expired`, `blocked`, `network`,
+  `api_error`, `no_windows`, `not_tracked`, `unknown_account`. Ответ API
+  кэшируется на 5 минут, ошибка — на минуту; API ждём не дольше 6 секунд.
 - `manager_set_browser` — включить/выключить браузер (Playwright MCP) для
   топика (`thread_id`, `enabled`). Аналог команды `/browser`. Применяется со
   следующего сообщения/джоба, контекст сессии сохраняется.

@@ -134,6 +134,11 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     # Диалог перерос порог CONTEXT_ROTATE_TOKENS, но закрыть сейчас нельзя
     # (ход / ask_user / фон) — сработает на следующей безопасной границе.
     ("sessions", "rotate_pending", "INTEGER NOT NULL DEFAULT 0"),
+    # Почему закрытие отложено: причины dialog_busy_reasons через запятую.
+    # Смысл имеет только при rotate_pending = 1.
+    ("sessions", "rotate_reason", "TEXT"),
+    # session_id, агент которого уже предупреждён об отложенном сбросе.
+    ("sessions", "rotate_notice_session", "TEXT"),
     # Отдельный сеанс уведомлений QW (не диалог топика).
     ("sessions", "notify_session_id", "TEXT"),
     ("sessions", "notify_last_activity_at", "TEXT"),

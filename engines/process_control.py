@@ -17,6 +17,8 @@ import shutil
 import signal
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 from engines import cli_scope
@@ -27,11 +29,29 @@ logger = logging.getLogger(__name__)
 IS_WINDOWS = sys.platform == "win32"
 
 # Дополнительный env только для CLI, запущенного в этом контексте. Дочерний
-# MCP наследует его вместе с процессом. Диалоговый ход переменную не видит.
+# MCP наследует его вместе с процессом.
 SPAWN_ENV: ContextVar[dict[str, str] | None] = ContextVar("spawn_env", default=None)
+
+# Топик, для которого запущен CLI: по ним MCP-сервер узнаёт вызывающего.
+TOPIC_CHAT_ENV = "JARVIS_TOPIC_CHAT_ID"
+TOPIC_THREAD_ENV = "JARVIS_TOPIC_THREAD_ID"
 
 # Строка запуска в обёртке npm cmd-shim: "%dp0%\node_modules\pkg\bin\cli.js" %*
 _CMD_SHIM_SCRIPT_RE = re.compile(r'"%~?dp0%?\\([^"]+?\.[cm]?js)"', re.IGNORECASE)
+
+
+@contextmanager
+def topic_env_scope(key: tuple[int, int]) -> Iterator[None]:
+    """Процессы CLI, запущенные в блоке, получают в env chat_id и thread_id топика."""
+    token = SPAWN_ENV.set({
+        **(SPAWN_ENV.get() or {}),
+        TOPIC_CHAT_ENV: str(key[0]),
+        TOPIC_THREAD_ENV: str(key[1]),
+    })
+    try:
+        yield
+    finally:
+        SPAWN_ENV.reset(token)
 
 
 def resolve_command(bin_name: str) -> list[str]:
