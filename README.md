@@ -421,7 +421,7 @@ Playwright **не** регистрируется глобально, а инъе
 `engines/playwright_mcp.py` (резолвит `npx` + аргументы). Каждый адаптер
 переводит её в свой диалект CLI на каждый вызов:
 
-- **claude**: флаг `--mcp-config '<inline-json>'` (аддитивно к глобальному
+- **claude**: флаг `--mcp-config <временный файл>` (аддитивно к глобальному
   Manager MCP, без `--strict-mcp-config`).
 - **codex**: оверрайды `-c mcp_servers.playwright.command=… -c …args=[…] -c
   …enabled=true` поверх `~/.codex/config.toml`.
@@ -519,15 +519,17 @@ Jarvis решает это ролью топика. `resolve_topic_role()` от�
 
 Инъекция по движкам:
 
-- **claude**: `--mcp-config` с remote HTTP server и headers.
+- **claude**: `--mcp-config <файл>` с remote HTTP server и headers. Файл
+  `jarvis-mcp-<pid бота>-*.json` во временном каталоге, mode `0600`, живёт
+  столько же, сколько процесс CLI. Остатки после падения бота убирает
+  следующий запуск claude.
 - **codex**: `codex exec` получает временный
   `$CODEX_HOME/jarvis-topic-mcp-*.config.toml` + `--profile <name>`, чтобы
   токены не попадали в process argv. Файл создаётся с mode `0600` и удаляется
   после завершения процесса. Jarvis ставит `--profile` перед subcommand:
   `codex --profile <name> exec resume ...`.
-  Persistent `codex app-server` временный профиль не использует, поэтому там
-  используется `-c mcp_servers.<name>.*` (токен при этом в argv — цена
-  persistent-режима).
+  Persistent `codex app-server` профилей не принимает: ему серверы уходят по
+  stdin, в поле `config` запросов `thread/start` и `thread/resume`.
 - **opencode**: временный `OPENCODE_CONFIG` — клон глобального `opencode.json`
   плюс `mcp.<name>`; удаляется после ответа. Если подключать нечего, temp-файл
   НЕ создаётся и opencode идёт со своим штатным конфигом.

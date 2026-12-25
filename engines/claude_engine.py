@@ -40,6 +40,7 @@ from engines.common import (
     unregister_proc,
     wait_stream,
 )
+from engines.mcp_config_file import remove_mcp_config
 from engines.process_control import feed_stdin, pid_alive, spawn
 
 logger = logging.getLogger(__name__)
@@ -192,7 +193,6 @@ class ClaudeEngine(BaseEngine):
 
         resume_mode, session_flags = self._session_flags(session_id, effective_cwd)
         model = CURRENT_MODEL.get() or os.environ.get("CLAUDE_MODEL")
-        cmd = _claude_command(session_flags, model, system_prefix, mcp_playwright, mcp_topic_role)
 
         logger.info(
             "claude start: key=%s session=%s mode=%s cwd=%s prompt_len=%d spawn_id=%s",
@@ -203,20 +203,26 @@ class ClaudeEngine(BaseEngine):
         if effective_cwd and not os.path.isdir(effective_cwd):
             return missing_cwd_result(effective_cwd, session_id)
 
+        cmd, mcp_config = _claude_command(
+            session_flags, model, system_prefix, mcp_playwright, mcp_topic_role,
+        )
         try:
-            proc = await spawn(cmd, cwd=effective_cwd, stdin=asyncio.subprocess.PIPE)
-        except FileNotFoundError:
-            return False, f"`{CLAUDE_BIN}` не найден в PATH.", session_id, None
+            try:
+                proc = await spawn(cmd, cwd=effective_cwd, stdin=asyncio.subprocess.PIPE)
+            except FileNotFoundError:
+                return False, f"`{CLAUDE_BIN}` не найден в PATH.", session_id, None
 
-        await feed_stdin(proc, prompt)
-        register_proc(proc, key, spawn_id, active_procs, spawn_procs)
+            await feed_stdin(proc, prompt)
+            register_proc(proc, key, spawn_id, active_procs, spawn_procs)
 
-        stream = _ClaudeStream(effective_cwd, on_intermediate)
-        try:
-            finished = await wait_stream(proc, stream.read(proc), CLAUDE_TIMEOUT)
+            stream = _ClaudeStream(effective_cwd, on_intermediate)
+            try:
+                finished = await wait_stream(proc, stream.read(proc), CLAUDE_TIMEOUT)
+            finally:
+                await stream.flush(force=True)
+                unregister_proc(proc, key, spawn_id, active_procs, spawn_procs)
         finally:
-            await stream.flush(force=True)
-            unregister_proc(proc, key, spawn_id, active_procs, spawn_procs)
+            remove_mcp_config(mcp_config)
         if not finished:
             return False, f"Timeout: claude не ответил за {CLAUDE_TIMEOUT}с.", session_id, stream.actual_model
 

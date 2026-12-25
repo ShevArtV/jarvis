@@ -30,6 +30,7 @@ from engines.common import (
     resolve_cwd,
 )
 from engines.process_control import spawn, terminate_process_tree
+from engines.topic_mcp import codex_thread_config
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,7 @@ class PersistentCodexWorker:
         self,
         requested_session_id: str,
         system_prefix: str | None,
+        mcp_topic_role: str | None = None,
     ) -> str:
         """Initialize JSON-RPC and start/resume the Codex thread.
 
@@ -112,6 +114,8 @@ class PersistentCodexWorker:
             "approvalPolicy": "never",
             "sandbox": "danger-full-access",
             "developerInstructions": developer_instructions,
+            # Токены topic-MCP — по stdin: argv видно в ps и systemctl.
+            "config": (codex_thread_config(mcp_topic_role) if mcp_topic_role else None) or None,
         }
         common = {k: v for k, v in common.items() if v is not None}
 
@@ -401,10 +405,8 @@ async def start_persistent(
     if not os.path.isdir(effective_cwd):
         raise RuntimeError(f"Рабочая папка `{effective_cwd}` не существует.")
 
-    # app-server профилей не принимает — topic-MCP уходит -c-флагами.
-    mcp_flags, mcp_cleanup_paths = _mcp_config_overrides(
-        mcp_playwright, mcp_topic_role, inline_topic=True,
-    )
+    # app-server профилей не принимает — topic-MCP уходит с параметрами треда.
+    mcp_flags, mcp_cleanup_paths = _mcp_config_overrides(mcp_playwright, None)
     cmd = [
         CODEX_BIN,
         "app-server",
@@ -428,7 +430,7 @@ async def start_persistent(
     worker.reader_task = asyncio.create_task(worker._read_loop())
     worker.stderr_task = asyncio.create_task(worker._read_stderr_loop())
     try:
-        await worker.initialize_and_open_thread(session_id, system_prefix)
+        await worker.initialize_and_open_thread(session_id, system_prefix, mcp_topic_role)
     except Exception:
         worker.dead = True
         if worker.reader_task:

@@ -78,8 +78,6 @@ FILE_MARKER_SYSTEM = (
 def _mcp_config_overrides(
     mcp_playwright: bool,
     mcp_topic_role: str | None,
-    *,
-    inline_topic: bool = False,
 ) -> tuple[list[str], list[Path]]:
     """Per-invocation MCP flags and temporary files.
 
@@ -88,9 +86,9 @@ def _mcp_config_overrides(
     ПРИМЕЧАНИЕ: парсинг -c с массивом стоит проверить на конкретной версии
     codex (см. README — фолбэк через ручную регистрацию в config.toml).
 
-    Topic-MCP по умолчанию уходит временным профилем (``--profile``, файл
-    вернётся в cleanup-списке). ``inline_topic`` — живому app-server: он
-    профилей не принимает, ему те же серверы передаются ``-c``-флагами.
+    Topic-MCP уходит временным профилем (``--profile``, файл вернётся в
+    cleanup-списке). Живой app-server профилей не принимает — ему серверы
+    передаёт ``topic_mcp.codex_thread_config``.
     """
     flags: list[str] = []
     cleanup_paths: list[Path] = []
@@ -110,11 +108,7 @@ def _mcp_config_overrides(
                 "-c", f"{table}.enabled=true",
             ])
 
-    if mcp_topic_role and inline_topic:
-        from engines.topic_mcp import codex_inline_config_flags
-
-        flags.extend(codex_inline_config_flags(mcp_topic_role))
-    elif mcp_topic_role:
+    if mcp_topic_role:
         from engines.topic_mcp import create_codex_profile
 
         profile = create_codex_profile(mcp_topic_role)

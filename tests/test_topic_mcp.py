@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from engines import topic_mcp
+from engines import mcp_config_file, topic_mcp
 from engines.claude_cli import _mcp_config_flags as claude_mcp_flags
 from engines.codex_engine import (
     _mcp_config_overrides as codex_mcp_overrides,
@@ -85,7 +85,7 @@ class MissingConfigTest(TopicMcpTestBase):
             flags, cleanup = codex_mcp_overrides(False, "agent")
             self.assertEqual((flags, cleanup), ([], []))
             self.assertIsNone(_opencode_mcp_config(False, "agent"))
-            self.assertEqual(codex_mcp_overrides(False, "agent", inline_topic=True), ([], []))
+            self.assertEqual(topic_mcp.codex_thread_config("agent"), {})
 
     def test_global_kill_switch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -283,14 +283,16 @@ class BadEntryTest(TopicMcpTestBase):
 
 
 class EngineRenderingTest(TopicMcpTestBase):
-    def test_claude_inline_config_carries_role_credentials(self) -> None:
+    def test_claude_config_file_carries_role_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write(tmp, CONFIG)
-            with self._env(path):
+            with self._env(path), patch.object(tempfile, "tempdir", tmp):
                 flags = claude_mcp_flags(False, "agent")
+            self.addCleanup(mcp_config_file._live.discard, flags[1])
+            servers = json.loads(Path(flags[1]).read_text(encoding="utf-8"))["mcpServers"]
 
         self.assertEqual(flags[0], "--mcp-config")
-        servers = json.loads(flags[1])["mcpServers"]
+        self.assertNotIn("agent-token", "\n".join(flags))
         self.assertEqual(servers["tracker"]["type"], "http")
         self.assertEqual(servers["tracker"]["headers"]["Authorization"], "Bearer agent-token")
 
@@ -354,18 +356,17 @@ class EngineRenderingTest(TopicMcpTestBase):
             data["mcp"]["tracker"]["headers"]["Authorization"], "Bearer agent-token",
         )
 
-    def test_persistent_codex_uses_inline_config_not_profile(self) -> None:
+    def test_persistent_codex_gets_servers_in_thread_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write(tmp, CONFIG)
             with self._env(path):
-                flags, cleanup_paths = codex_mcp_overrides(False, "manager", inline_topic=True)
+                config = topic_mcp.codex_thread_config("manager")
 
-        joined = "\n".join(flags)
-        self.assertNotIn("--profile", flags)
-        self.assertEqual(cleanup_paths, [])
-        self.assertIn("mcp_servers.tracker.url", joined)
-        self.assertIn("mcp_servers.tracker.http_headers", joined)
-        self.assertIn("manager-token", joined)
+        self.assertEqual(config["mcp_servers.tracker.url"], "https://example.test/mcp.php")
+        self.assertIs(config["mcp_servers.tracker.enabled"], True)
+        self.assertEqual(
+            config["mcp_servers.tracker.http_headers"]["Authorization"], "Bearer manager-token",
+        )
 
     def test_codex_global_flags_move_before_subcommand(self) -> None:
         global_flags, command_flags = _split_codex_global_flags([
