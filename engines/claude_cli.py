@@ -12,12 +12,12 @@ from pathlib import Path
 from engines.mcp_config_file import write_mcp_config
 from engines.tool_steps import _tool_step
 from engines.topic_overrides import claude_settings_flags
+from engines.turn_activity import THINKING, TurnActivity, call_limit
 
 logger = logging.getLogger(__name__)
 
 
 CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
-CLAUDE_TIMEOUT = int(os.environ.get("CLAUDE_TIMEOUT", "3600"))
 # Claude Code implements its native Grep tool with bundled ugrep.  A pathological
 # regex against minified assets previously exhausted host memory, so Jarvis uses
 # Bash/rg for searches instead.
@@ -100,6 +100,34 @@ def _accumulate_assistant_event(
             buffer_intermediate.append(
                 _tool_step(block.get("name", "?"), block.get("input"), cwd)
             )
+
+
+def note_claude_event(activity: TurnActivity, ev: dict, cwd: str | None = None) -> None:
+    """Событие stream-json → действие хода; события субагентов приходят так же.
+
+    Из ``system`` действие только ``thinking_tokens`` — счётчик рассуждения,
+    сам текст CLI не отдаёт. Повторы запроса к API и статусы — не действия."""
+    if ev.get("type") == "system":
+        if ev.get("subtype") == "thinking_tokens":
+            activity.act(THINKING)
+        return
+    if ev.get("type") not in ("assistant", "user"):
+        return
+    content = (ev.get("message") or {}).get("content")
+    for block in content if isinstance(content, list) else []:
+        btype = block.get("type") if isinstance(block, dict) else None
+        if btype == "tool_result":
+            activity.call_finished(block.get("tool_use_id"))
+        elif ev["type"] == "user":
+            continue
+        elif btype == "tool_use":
+            name, args = block.get("name") or "?", block.get("input")
+            activity.call_started(block.get("id"), _tool_step(name, args, cwd), call_limit(name, args))
+        elif btype == "text" and block.get("text"):
+            activity.act(block["text"])
+        elif btype == "thinking":
+            activity.act(THINKING)
+
 
 def _claude_command(
     key: tuple[int, int],

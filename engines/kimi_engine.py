@@ -46,6 +46,7 @@ from engines.process_control import run_cli, spawn
 logger = logging.getLogger(__name__)
 
 KIMI_BIN = os.environ.get("KIMI_BIN", "kimi")
+# Сколько вправе молчать субагент kimi: его событий в потоке нет.
 KIMI_TIMEOUT = int(os.environ.get("KIMI_TIMEOUT", "3600"))
 
 DEFAULT_KIMI_MODELS = ["kimi-code/k3"]
@@ -277,18 +278,17 @@ class KimiEngine(BaseEngine):
             return False, f"`{KIMI_BIN}` не найден в PATH.", session_id, None
 
         register_proc(proc, key, spawn_id, active_procs, spawn_procs)
-        stream = KimiStream(effective_cwd, model, on_intermediate)
+        stream = KimiStream(effective_cwd, model, on_intermediate, KIMI_TIMEOUT)
         try:
-            finished = await wait_stream(proc, stream.read(proc), KIMI_TIMEOUT)
+            interrupted = await wait_stream(
+                proc, stream.read(proc), stream.activity, engine=self.name,
+            )
         finally:
             await stream.flush(force=True)
             unregister_proc(proc, key, spawn_id, active_procs, spawn_procs)
-        if not finished:
-            return (
-                False,
-                f"Timeout: kimi не ответил за {KIMI_TIMEOUT}с.",
-                session_id, stream.actual_model,
-            )
+        if interrupted:
+            # Настоящий id сеанса: с нашим placeholder'ом продолжать было бы нечего.
+            return False, interrupted, stream.session_id or session_id, stream.actual_model
 
         stderr_text = await read_stderr(proc)
         sid_after = session_id

@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable
 
 from engines.api_errors import is_network_api_error
-from engines.claude_cli import _accumulate_assistant_event, _claude_command
+from engines.claude_cli import _accumulate_assistant_event, _claude_command, note_claude_event
 from engines.claude_engine import ClaudeEngine
 from engines.common import (
     IntermediateBuffer,
@@ -17,6 +17,7 @@ from engines.common import (
 )
 from engines.mcp_config_file import remove_mcp_config
 from engines.process_control import spawn
+from engines.turn_activity import TurnActivity
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ class PersistentClaudeWorker:
         self.steerable = True
         self.dead = False
         self.last_activity = time.monotonic()
+        self.activity = TurnActivity()
         self.turn_lock = asyncio.Lock()
         self.pending_future: asyncio.Future | None = None
         self.on_intermediate: Callable[[str], Awaitable[None]] | None = None
@@ -87,6 +89,7 @@ class PersistentClaudeWorker:
                 return False, None
             if is_new:
                 self.busy = True
+                self.activity.reset()
                 self.steerable = not exclusive
                 self.pending_future = asyncio.get_running_loop().create_future()
             fut = self.pending_future
@@ -104,6 +107,7 @@ class PersistentClaudeWorker:
 
     def _begin_background_turn(self) -> None:
         self.busy = True
+        self.activity.reset()
         self.steerable = True
         self.pending_future = asyncio.get_running_loop().create_future()
         if self.on_background_turn is not None:
@@ -128,6 +132,7 @@ class PersistentClaudeWorker:
         try:
             async for ev in iter_json_events(self.proc.stdout, "persistent claude"):
                 etype = ev.get("type")
+                note_claude_event(self.activity, ev, self.cwd)
                 if etype == "system" and ev.get("subtype") == "init":
                     m = ev.get("model")
                     if isinstance(m, str) and m:
@@ -142,6 +147,8 @@ class PersistentClaudeWorker:
                         if ev.get("parent_tool_use_id") is not None:
                             continue
                         self._begin_background_turn()
+                        # Учёт только что сброшен, а событие — уже действие хода.
+                        note_claude_event(self.activity, ev, self.cwd)
                     m = (ev.get("message") or {}).get("model")
                     if isinstance(m, str) and m:
                         self.actual_model = m
@@ -161,7 +168,7 @@ class PersistentClaudeWorker:
             remove_mcp_config(self._mcp_config)
             await self._flush(force=True)
             # Процесс умер (краш/убили) во время хода — будим ожидающего, а не
-            # вешаем его до CLAUDE_TIMEOUT.
+            # вешаем его до прерывания по тишине.
             if self.pending_future is not None and not self.pending_future.done():
                 self._resolve(False, "")
 

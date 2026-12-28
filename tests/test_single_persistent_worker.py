@@ -13,13 +13,17 @@ from unittest.mock import AsyncMock, patch
 
 from bot import jobs, topics
 from bot.handlers import messages
+from engines.turn_activity import TurnActivity
 
 KEY = (-100, 7)
+
+
 
 
 class FakeWorker:
     def __init__(self) -> None:
         self.dead = False
+        self.activity = TurnActivity()
         self.busy = False
         self.steerable = True
         self.pending_future = None

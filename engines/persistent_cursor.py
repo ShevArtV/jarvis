@@ -19,6 +19,7 @@ from engines.acp_worker import AcpWorker
 from engines.common import resolve_cwd
 from engines.cursor_engine import (
     CURSOR_BIN,
+    CURSOR_TIMEOUT,
     FILE_MARKER_SYSTEM,
     CursorEngine,
     _config_dir,
@@ -44,6 +45,7 @@ class PersistentCursorWorker(AcpWorker):
     """Live ``cursor-agent acp`` process for one Telegram topic."""
 
     label = "cursor"
+    opaque_limit = CURSOR_TIMEOUT
     file_marker = FILE_MARKER_SYSTEM
 
     @property

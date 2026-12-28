@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from engines.process_control import terminate_process_tree
+from engines.turn_activity import TurnActivity
+from engines.turn_wait import TurnInterrupted, wait_turn
 
 logger = logging.getLogger(__name__)
 
@@ -144,24 +146,29 @@ def unregister_proc(
 async def wait_stream(
     proc: asyncio.subprocess.Process,
     reader: Awaitable[None],
-    timeout: float,
-) -> bool:
+    activity: TurnActivity,
+    *,
+    engine: str,
+    limit: float | None = None,
+) -> str | None:
     """Дочитать stdout и дождаться выхода CLI.
 
-    False — таймаут: процесс уже погашен. Отмена задачи гасит процесс и
-    пробрасывается дальше.
+    Строка — ход прерван (текст для топика), процесс уже погашен; None — CLI
+    доработал сам. Отмена задачи гасит процесс и пробрасывается дальше.
+    ``limit`` — см. ``wait_turn``.
     """
     try:
         try:
-            await asyncio.wait_for(reader, timeout=timeout)
-        except TimeoutError:
+            await wait_turn(reader, activity, engine=engine, limit=limit)
+        except TurnInterrupted as exc:
+            logger.warning("%s turn interrupted: %s", engine, exc)
             await terminate_process_tree(proc)
-            return False
+            return str(exc)
         await proc.wait()
     except asyncio.CancelledError:
         await terminate_process_tree(proc)
         raise
-    return True
+    return None
 
 
 async def read_stderr(proc: asyncio.subprocess.Process) -> str:

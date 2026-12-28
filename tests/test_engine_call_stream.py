@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from engines import claude_engine, codex_engine, common, cursor_engine, cursor_events, opencode_engine
+from engines import claude_engine, codex_engine, common, cursor_engine, cursor_events, opencode_engine, turn_wait
 
 
 class _FakeStdout:
@@ -263,9 +263,12 @@ class ClaudeCallStreamTest(_Base):
             {"type": "system", "subtype": "init", "model": "m"},
             {"type": "assistant", "message": {"content": [{"type": "text", "text": "t"}]}},
         ], hang=True)
-        with patch.object(claude_engine, "CLAUDE_TIMEOUT", 0.05):
+        with patch.object(turn_wait, "SILENCE", 0.05):
             res = h.run(self.engine(), "sid", self.cwd)
-        self.assertEqual(res, (False, "Timeout: claude не ответил за 0.05с.", "sid", "m"))
+        self.assertFalse(res[0])
+        self.assertIn("claude молчал", res[1])
+        self.assertIn("«t»", res[1])
+        self.assertEqual(res[2:], ("sid", "m"))
         self.assertEqual(h.terminated, 1)
         self.assertEqual(h.published, ["t"])
         self.assert_unregistered(h)
@@ -370,10 +373,17 @@ class CodexCallStreamTest(_Base):
                          (False, "codex вернул пустой ответ.\ne", "th-1", None))
 
     def test_timeout_and_cancel(self) -> None:
-        h = _Harness(codex_engine, [{"type": "turn.started", "turn": {"model": "m"}}], hang=True)
-        with patch.object(codex_engine, "CODEX_TIMEOUT", 0.05):
+        h = _Harness(codex_engine, [
+            {"type": "thread.started", "thread_id": "th-1"},
+            {"type": "turn.started", "turn": {"model": "m"}},
+        ], hang=True)
+        with patch.object(turn_wait, "SILENCE", 0.05):
             res = h.run(self.engine(), "p", self.cwd)
-        self.assertEqual(res, (False, "Timeout: codex не ответил за 0.05с.", "p", "m"))
+        self.assertFalse(res[0])
+        self.assertIn("codex молчал", res[1])
+        self.assertIn("ни одного с начала хода", res[1])
+        # Сеанс, который завёл CLI, — иначе продолжать было бы нечего.
+        self.assertEqual(res[2:], ("th-1", "m"))
         self.assertEqual(h.terminated, 1)
         self.assert_unregistered(h)
         _cancel_case(self, _Harness(codex_engine, [], hang=True), self.engine(), "p", self.cwd)
@@ -482,10 +492,12 @@ class OpenCodeCallStreamTest(_Base):
                          (False, "opencode вернул пустой ответ.\ne", "ses_1", None))
 
     def test_timeout_cancel_missing(self) -> None:
-        h = _Harness(opencode_engine, [{"type": "x", "part": {"modelID": "m"}}], hang=True)
+        h = _Harness(opencode_engine, [
+            {"type": "x", "sessionID": "ses_1", "part": {"modelID": "m"}},
+        ], hang=True)
         with patch.object(opencode_engine, "OPENCODE_TIMEOUT", 0.05):
             res = h.run(self.engine(), "p", self.cwd)
-        self.assertEqual(res, (False, "Timeout: opencode не ответил за 0.05с.", "p", "m"))
+        self.assertEqual(res, (False, "Timeout: opencode не ответил за 0.05с.", "ses_1", "m"))
         self.assertEqual(h.terminated, 1)
         self.assert_unregistered(h)
         _cancel_case(self, _Harness(opencode_engine, [], hang=True), self.engine(), "p", self.cwd)
@@ -570,9 +582,12 @@ class CursorCallStreamTest(_Base):
 
     def test_timeout_cancel_missing(self) -> None:
         h = _Harness(cursor_engine, [self._init()], hang=True)
-        with patch.object(cursor_engine, "CURSOR_TIMEOUT", 0.05):
+        with patch.object(turn_wait, "SILENCE", 0.05):
             res = h.run(self.engine(), "s1", self.cwd)
-        self.assertEqual(res, (False, "Timeout: cursor не ответил за 0.05с.", "s1", "Auto"))
+        self.assertFalse(res[0])
+        self.assertIn("cursor молчал", res[1])
+        self.assertIn("ни одного с начала хода", res[1])
+        self.assertEqual(res[2:], ("s1", "Auto"))
         self.assertEqual(h.terminated, 1)
         self.assert_unregistered(h)
         _cancel_case(self, _Harness(cursor_engine, [], hang=True), self.engine(), "s1", self.cwd)

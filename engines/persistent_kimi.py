@@ -14,7 +14,7 @@ from typing import Any
 
 from engines.acp_worker import AcpWorker
 from engines.common import is_placeholder, resolve_cwd
-from engines.kimi_engine import FILE_MARKER_SYSTEM, KIMI_BIN, KimiEngine
+from engines.kimi_engine import FILE_MARKER_SYSTEM, KIMI_BIN, KIMI_TIMEOUT, KimiEngine
 from engines.playwright_mcp import playwright_command_args, playwright_server_name
 from engines.process_control import spawn, terminate_process_tree
 from engines.topic_mcp import acp_mcp_servers
@@ -39,6 +39,7 @@ class PersistentKimiWorker(AcpWorker):
     """Live ``kimi acp`` process for one Telegram topic."""
 
     label = "kimi"
+    opaque_limit = KIMI_TIMEOUT
     file_marker = FILE_MARKER_SYSTEM
     # kimi отвечает «another turn is already in progress» на второй prompt.
     supports_steer = False

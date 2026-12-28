@@ -20,7 +20,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from engines.common import IntermediateBuffer, iter_json_events
-from engines.cursor_events import _acp_tool_step, _format_error
+from engines.cursor_events import _acp_tool_step, _format_error, note_acp_update
+from engines.turn_activity import TurnActivity
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,8 @@ class AcpWorker:
     RETRY_LIMIT = 0
     RETRY_DELAY = 5.0
     label = "acp"
+    # Сколько вправе молчать субагент: его событий ACP не показывает.
+    opaque_limit = 3600
     file_marker = ""
     # False — ACP не принимает второй session/prompt в busy (kimi).
     supports_steer = True
@@ -58,6 +61,7 @@ class AcpWorker:
         self.dead = False
         self.fresh = False
         self.last_activity = time.monotonic()
+        self.activity = TurnActivity()
         self.turn_lock = asyncio.Lock()
         self.pending_future: asyncio.Future | None = None
         self.on_intermediate: Callable[[str], Awaitable[None]] | None = None
@@ -162,6 +166,7 @@ class AcpWorker:
                 return False, None
             if is_new:
                 self.busy = True
+                self.activity.reset()
                 self.steerable = not exclusive and self.supports_steer
                 self._text, self._tail, self._tools = "", [], {}
                 self._retries = 0
@@ -331,6 +336,11 @@ class AcpWorker:
         if self._loading or not isinstance(update, dict):
             return
         kind = update.get("sessionUpdate")
+        known = self._tools.get(update.get("toolCallId") or "", {})
+        note_acp_update(
+            self.activity, update, {**known, **{k: v for k, v in update.items() if v}},
+            self.cwd, opaque_limit=self.opaque_limit,
+        )
         if kind == "agent_message_chunk":
             content = update.get("content") or {}
             if content.get("type") == "text":

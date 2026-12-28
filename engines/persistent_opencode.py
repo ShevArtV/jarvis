@@ -34,6 +34,7 @@ from engines.opencode_engine import (
     _tool_summary,
 )
 from engines.process_control import spawn, terminate_process_tree
+from engines.turn_activity import THINKING, WRITING, TurnActivity, call_limit
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,7 @@ class PersistentOpenCodeWorker:
         self.steerable = True
         self.dead = False
         self.last_activity = time.monotonic()
+        self.activity = TurnActivity()
         self.turn_lock = asyncio.Lock()
         self.pending_future: asyncio.Future | None = None
         self.on_intermediate: Callable[[str], Awaitable[None]] | None = None
@@ -175,6 +177,7 @@ class PersistentOpenCodeWorker:
                 return False, None
             if is_new:
                 self.busy = True
+                self.activity.reset()
                 self.steerable = not exclusive
                 self._reset_turn()
                 self.pending_future = asyncio.get_running_loop().create_future()
@@ -248,6 +251,8 @@ class PersistentOpenCodeWorker:
         if etype == "server.connected":
             self._connected.set()
             return
+        # До отсева чужих сеансов: шаги субагентов приходят из дочерних.
+        _note_event(self.activity, etype, props)
         if props.get("sessionID") not in (None, self.session_id):
             return
         if etype in ("session.status", "session.idle"):
@@ -347,6 +352,27 @@ class PersistentOpenCodeWorker:
 
     async def read_stderr_tail(self) -> str:
         return "\n".join(self._output_tail)[-2000:]
+
+
+def _note_event(activity: TurnActivity, etype: Any, props: dict) -> None:
+    """Событие SSE → действие хода. Части ``retry`` и ``step-*`` — служебные."""
+    if etype == "message.part.delta":
+        activity.act()
+        return
+    part = props.get("part")
+    if etype != "message.part.updated" or not isinstance(part, dict):
+        return
+    ptype = part.get("type")
+    if ptype in ("text", "reasoning"):
+        activity.act(WRITING if ptype == "text" else THINKING)
+    elif ptype == "tool":
+        state = part.get("state") if isinstance(part.get("state"), dict) else {}
+        step = f"🔧 {_tool_summary(part)}"
+        if state.get("status") in ("completed", "error"):
+            activity.call_finished(part.get("id"), step)
+        else:
+            limit = call_limit(str(part.get("tool") or ""), state.get("input"))
+            activity.call_started(part.get("id"), step, limit)
 
 
 async def _wait_for_url(proc: asyncio.subprocess.Process, tail: list[str]) -> str:

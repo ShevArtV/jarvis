@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 
 from bot import db as bot_db
+from engines.turn_activity import TurnActivity
 from plugins.queuewarden import notifications as qw
 
 TOPIC = (-1001, 77)
@@ -583,6 +584,7 @@ class GateRoundTriggerTest(unittest.IsolatedAsyncioTestCase):
         fut.set_result((True, "дайджест"))
         worker = MagicMock()
         worker.dead = False
+        worker.activity = TurnActivity()
         worker.submit = AsyncMock(side_effect=[(False, None), (True, fut)])
         finish = AsyncMock()
         send = AsyncMock()

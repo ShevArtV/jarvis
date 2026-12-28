@@ -1,7 +1,7 @@
 # topic-overrides Specification
 
 ## Purpose
-TBD - created by archiving change topic-overrides. Update Purpose after archive.
+Отдельным топикам нужны свой порог ротации контекста и свой файл настроек claude — без правки общих значений для всех топиков.
 
 ## Requirements
 

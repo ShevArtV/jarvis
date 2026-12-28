@@ -17,6 +17,7 @@ from bot.session_lanes import get_rotate_pending, get_rotate_reasons, set_rotate
 from bot.sessions import ensure_active_session, get_session, touch_session
 from bot.topics import persistent_spawn_locks, persistent_workers
 from engines.process_control import SPAWN_ENV, TOPIC_CHAT_ENV, TOPIC_THREAD_ENV
+from engines.turn_activity import TurnActivity
 
 KEY = (-100, 42)
 SEED = "[Контекст: реплики]"
@@ -30,6 +31,7 @@ class FakeWorker:
         self.background = background
         self.busy = False
         self.dead = False
+        self.activity = TurnActivity()
         self.sent: list[str] = []
         self.proc = SimpleNamespace(returncode=None, pid=None)
 
