@@ -16,8 +16,10 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+from engines.codex_activity import note_codex_notification
 from engines.codex_engine import (
     CODEX_BIN,
+    CODEX_TIMEOUT,
     FILE_MARKER_SYSTEM,
     CodexEngine,
     _mcp_config_overrides,
@@ -31,6 +33,7 @@ from engines.common import (
 )
 from engines.process_control import spawn, terminate_process_tree
 from engines.topic_mcp import codex_thread_config
+from engines.turn_activity import TurnActivity
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +70,7 @@ class PersistentCodexWorker:
         self.steerable = True
         self.dead = False
         self.last_activity = time.monotonic()
+        self.activity = TurnActivity()
         self.turn_lock = asyncio.Lock()
         self.pending_future: asyncio.Future | None = None
         self.on_intermediate: Callable[[str], Awaitable[None]] | None = None
@@ -152,6 +156,7 @@ class PersistentCodexWorker:
                 return False, None
             if is_new:
                 self.busy = True
+                self.activity.reset()
                 self.steerable = not exclusive
                 self._final_text = ""
                 self._active_turn_id = None
@@ -265,6 +270,7 @@ class PersistentCodexWorker:
         params = ev.get("params") or {}
         if not isinstance(params, dict):
             return
+        note_codex_notification(self.activity, method, params, opaque_limit=CODEX_TIMEOUT)
 
         if method == "turn/started":
             turn = params.get("turn") or {}

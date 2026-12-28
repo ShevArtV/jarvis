@@ -67,6 +67,7 @@ from bot.handlers.toggles import (
 )
 from bot.plugins import load_plugins
 from bot.rich_message import RICH_MESSAGE
+from bot.turn_watch import setup as setup_turn_watch
 from bot.workers import (
     agent_triggers_worker,
     cleanup_worker,
@@ -114,6 +115,7 @@ async def _post_init(application: Application) -> None:
     и явно ставим MenuButtonCommands — иначе в форум-группах нативная кнопка
     меню часто не появляется без явной настройки."""
     bot = application.bot
+    setup_turn_watch(application)
     commands = _bot_commands()
     scopes = [
         ("default", None),

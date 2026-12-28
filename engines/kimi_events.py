@@ -9,9 +9,12 @@ from typing import Any
 
 from engines.common import IntermediateBuffer, iter_json_events
 from engines.tool_steps import _tool_step
+from engines.turn_activity import WRITING, TurnActivity, call_limit
+
+_SUBAGENTS = ("Agent", "Task")
 
 
-def _tool_step_from_kimi(name: str, arguments: Any, cwd: str) -> str | None:
+def _kimi_arguments(arguments: Any) -> dict[str, Any]:
     args: dict[str, Any] = {}
     if isinstance(arguments, str) and arguments.strip():
         try:
@@ -24,7 +27,7 @@ def _tool_step_from_kimi(name: str, arguments: Any, cwd: str) -> str | None:
         args = arguments
     if args.get("path") and not args.get("file_path"):
         args = {**args, "file_path": args["path"]}
-    return _tool_step(name or "tool", args, cwd)
+    return args
 
 
 class KimiStream:
@@ -33,7 +36,10 @@ class KimiStream:
     def __init__(
         self, cwd: str, model: str | None,
         on_intermediate: Callable[[str], Awaitable[None]],
+        subagent_limit: float = 3600,
     ) -> None:
+        self.activity = TurnActivity()
+        self.subagent_limit = subagent_limit
         self.cwd = cwd
         self.on_intermediate = on_intermediate
         self.journal = IntermediateBuffer()
@@ -70,6 +76,7 @@ class KimiStream:
                 self.actual_model = m
             return
         if role == "assistant":
+            self.activity.act(WRITING)
             content = ev.get("content")
             text = ""
             if isinstance(content, str):
@@ -90,13 +97,12 @@ class KimiStream:
                         if not isinstance(call, dict):
                             continue
                         fn = call.get("function") if isinstance(call.get("function"), dict) else {}
-                        step = _tool_step_from_kimi(
-                            str(fn.get("name") or call.get("name") or "tool"),
-                            fn.get("arguments"),
-                            self.cwd,
-                        )
-                        if step:
-                            self.journal.append(step)
+                        name = str(fn.get("name") or call.get("name") or "tool")
+                        args = _kimi_arguments(fn.get("arguments"))
+                        step = _tool_step(name, args, self.cwd)
+                        limit = self.subagent_limit if name in _SUBAGENTS else call_limit(name, args)
+                        self.activity.call_started(call.get("id"), step, limit)
+                        self.journal.append(step)
                 await self.flush()
                 return
             if text:
@@ -105,7 +111,7 @@ class KimiStream:
                 await self.flush()
             return
         if role == "tool":
-            return
+            self.activity.call_finished(ev.get("tool_call_id"))
 
     def answer(self) -> str:
         return "\n\n".join(self.tail_texts)

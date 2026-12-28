@@ -59,6 +59,10 @@ CLOSE_REQUEST_POLL_SECONDS = 2.0
 # задач внутри топика и не даёт слоту пула висеть на per-topic локе.
 _inflight_job_keys: set[tuple[int, int]] = set()
 
+# Job'ы, которые выполняет этот процесс бота: их длительность — не признак
+# потери, ход прерывает только тишина (engines/turn_wait.py).
+_running_job_ids: set[int] = set()
+
 # То же для внешних триггеров: свой набор, чтобы job и trigger одного
 # топика не блокировали друг другу слот пула.
 _inflight_trigger_keys: set[tuple[int, int]] = set()
@@ -250,10 +254,9 @@ async def health_worker(app: Application) -> None:
     Сканирует in_progress job'ы каждые HEARTBEAT_INTERVAL секунд:
     - claimed_at < now - WARN и heartbeat_notified_at IS NULL → шлём
       нотис «job работает долго, проверь» (один раз за job).
-    - claimed_at < now - FAIL → принудительно помечаем failed и шлём
-      «job отменён по таймауту». Subprocess сам не убиваем — ответ
-      возможно уже почти готов; если хочешь принудительно прервать —
-      пользуйся manager_interrupt.
+    - claimed_at < now - FAIL и бот этот job не выполняет → помечаем failed.
+      Выполняемый job не трогаем: зависший ход прервёт тишина, о долгом
+      сообщит turn_watch.
     """
     interval = _env_int("JARVIS_HEARTBEAT_INTERVAL", 300, 30)
     warn_s = _env_int("JARVIS_HEARTBEAT_WARN", 900, 60)
@@ -323,6 +326,8 @@ async def health_worker(app: Application) -> None:
                 ).fetchall()
             for r in fail_rows:
                 jid, jchat, jthread = r[0], r[1], r[2]
+                if jid in _running_job_ids:
+                    continue
                 jtarget = resolve_job_notice_target(r[3], r[4])
                 with _db() as conn:
                     conn.execute(
@@ -332,12 +337,9 @@ async def health_worker(app: Application) -> None:
                         (now_iso, jid),
                     )
                 text = (
-                    f"❌ job #{jid}: принудительно помечен failed "
-                    f"(работал >{fail_s // 60} мин в thread_id={jthread}). "
-                    f"Subprocess не убит — если ответ всё-таки придёт, "
-                    f"он окажется в проектном топике, но job уже закрыт. "
-                    f"Чтобы реально прервать — используй "
-                    f"manager_interrupt(thread_id={jthread})."
+                    f"❌ job #{jid}: помечен failed — взят больше {fail_s // 60} мин "
+                    f"назад, но бот его не выполняет (thread_id={jthread}). "
+                    f"Если задача ещё нужна, отправь её заново."
                 )
                 await _send_manager_notice(
                     app, text, kind="job_heartbeat_fail", target_role="teamlead",
@@ -362,6 +364,7 @@ async def _run_job_slot(
     """Выполнить одну делегированную задачу в слоте пула и освободить слот.
     Сериализация внутри топика — через per-topic _lock_for в _run_manager_job."""
     job_id = job["id"]
+    _running_job_ids.add(job_id)
     try:
         ok, msg_id, err_text = await _run_manager_job(app, job)
         finish_job(
@@ -376,6 +379,7 @@ async def _run_job_slot(
         logger.exception("manager job %s crashed", job_id)
         finish_job(job_id, "failed", str(exc)[:1000], None)
     finally:
+        _running_job_ids.discard(job_id)
         _inflight_job_keys.discard(key)
         sem.release()
 

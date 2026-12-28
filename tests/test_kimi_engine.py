@@ -91,10 +91,10 @@ class KimiCallStreamTest(unittest.IsolatedAsyncioTestCase):
             self.cmd = cmd
             return FakeProc()
 
-        async def fake_wait_stream(proc, coro, timeout):
+        async def fake_wait_stream(proc, coro, activity, *, engine):
             # Drive the stream reader manually via iter replacement below.
             await coro
-            return True
+            return None
 
         async def fake_iter(stdout, label):
             for e in events:

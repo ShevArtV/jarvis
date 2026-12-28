@@ -80,10 +80,11 @@ from bot.topics import (
     wait_turn_end,
 )
 from bot.turn_retry import retry_network_errors
+from bot.turn_watch import await_worker_turn, ensure_watch
 from engines import engine_model_scope, get_engine_by_name
 from engines.accounts import engine_account_scope
 from engines.background_work import capture_baseline
-from engines.persistent import describe_error, persistent_timeout, start_persistent
+from engines.persistent import describe_error, start_persistent
 from engines.process_control import topic_env_scope
 
 logger = logging.getLogger(__name__)
@@ -346,8 +347,7 @@ async def _get_or_start_persistent_worker(chat, thread_id: int, key: tuple[int, 
             except Exception:
                 logger.exception("failed to send fresh-session notice key=%s", key)
         attach_background_turns(
-            worker, chat, thread_id, key, engine_name,
-            persistent_timeout(engine_name), _finish_turn_reply,
+            worker, chat, thread_id, key, engine_name, _finish_turn_reply,
         )
         capture_baseline(worker)
         persistent_workers[key] = worker
@@ -445,23 +445,18 @@ async def _handle_persistent_message(
     journal = ProgressJournal(chat, thread_id, quiet=allow_silent)
     await journal.start()
     worker.on_intermediate = journal.append
-    timeout = persistent_timeout(get_session(*key)[2])
-    try:
-        ok, final_text = await asyncio.wait_for(fut, timeout=timeout)
-    except TimeoutError:
-        logger.warning("persistent worker timeout key=%s", key)
-        await _kill_persistent_worker(key, "")
-        engine_name = get_session(*key)[2]
-        ok, final_text = False, f"Timeout: живой {engine_name} не ответил за {timeout}с."
-    except Exception as exc:
-        logger.exception("persistent worker await failed key=%s", key)
-        ok, final_text = False, f"Внутренняя ошибка: {exc}"
-    finally:
-        if worker is not None:
+    # Повторы после сетевой ошибки — тот же ход: общий отсчёт, одно уведомление.
+    with ensure_watch(key):
+        try:
+            ok, final_text = await await_worker_turn(worker, fut, key, get_session(*key)[2])
+        except Exception as exc:
+            logger.exception("persistent worker await failed key=%s", key)
+            ok, final_text = False, f"Внутренняя ошибка: {exc}"
+        finally:
             worker.on_intermediate = None
-    ok, final_text = await retry_network_errors(
-        chat, thread_id, key, ok, final_text, journal.append,
-    )
+        ok, final_text = await retry_network_errors(
+            chat, thread_id, key, ok, final_text, journal.append,
+        )
 
     if ok and pending_summary_delivered:
         clear_pending_summary(*key)
@@ -479,7 +474,7 @@ async def _handle_persistent_message(
         _is_new, probe_fut = await live.submit(probe_prompt)
         if probe_fut is None:  # уже идёт отдельный ход триггера
             return False, ""
-        return await asyncio.wait_for(probe_fut, timeout=timeout)
+        return await await_worker_turn(live, probe_fut, key, engine_name)
 
     await _finish_turn_reply(
         chat, thread_id, journal, ok, final_text, engine_name, key,

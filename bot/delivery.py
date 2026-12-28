@@ -112,6 +112,7 @@ async def _send_manager_notice(
     kind: str = "job_notification",
     target_role: str = "secretary",
     target: tuple[int, int] | None = None,
+    kick: bool = True,
 ) -> int | None:
     """Шлёт plain-сообщение в служебный топик, логирует и будит его.
 
@@ -129,6 +130,8 @@ async def _send_manager_notice(
     который его делегировал (jobs.origin_*), а роль остаётся fallback'ом на
     случай, когда инициатор неизвестен. Без этого любой job будил Тимлида —
     он вклинивался в чужую задачу и ронял сессию исполнителя.
+
+    kick=False — только сообщение, без auto-job.
     """
     target = target or resolve_service_topic(target_role)
     if not target:
@@ -145,6 +148,8 @@ async def _send_manager_notice(
             kind, target_role,
         )
         return None
+    if not kick:
+        return msg_id
 
     # Auto-kick: создать job для служебного топика, чтобы он сам активировался и
     # обработал свежие нотисы. С дедупом — один job на всю серию нотисов

@@ -264,7 +264,7 @@ async def wait_turn_end(worker) -> None:
 
 async def _kill_persistent_worker(key: tuple[int, int], reason: str) -> bool:
     """Убить живой процесс топика, если есть. Будит того, кто ждёт
-    результата текущего хода (не вешает его до CLAUDE_TIMEOUT). Возвращает
+    результата текущего хода (не вешает его до прерывания по тишине). Возвращает
     True, если воркер был и его убили."""
     worker = persistent_workers.pop(key, None)
     if worker is None:

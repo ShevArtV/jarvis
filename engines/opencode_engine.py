@@ -33,10 +33,13 @@ from engines.common import (
 )
 from engines.model_cache import cli_models, split_models
 from engines.process_control import feed_stdin, spawn
+from engines.turn_activity import WRITING, TurnActivity
 
 logger = logging.getLogger(__name__)
 
 OPENCODE_BIN = os.environ.get("OPENCODE_BIN", "opencode")
+# Предел разового запуска целиком: `opencode run --format json` показывает вызов
+# инструмента только завершённым, и долгий вызов неотличим от зависания.
 OPENCODE_TIMEOUT = int(os.environ.get("OPENCODE_TIMEOUT", "3600"))
 
 # Фолбэк, если `opencode models` недоступен (CLI не установлен, нет сети).
@@ -281,6 +284,7 @@ class _OpenCodeStream:
         self.part_texts: dict[str, str] = {}
         self.final_text = ""
         self.stream_errors: list[str] = []
+        self.activity = TurnActivity()
 
     async def flush(self, force: bool = False) -> None:
         await self.journal.flush(self.on_intermediate, force)
@@ -319,6 +323,7 @@ class _OpenCodeStream:
     async def _show(self, text: str) -> None:
         """Последний кусок текста — в final_text и хвостом в журнал."""
         self.final_text = text
+        self.activity.act(WRITING)
         self.journal.append(text[-800:])
         await self.flush()
 
@@ -341,7 +346,9 @@ class _OpenCodeStream:
 
         if etype == "tool_use":
             if isinstance(part, dict):
-                self.journal.append(f"🔧 {_tool_summary(part)}")
+                step = f"🔧 {_tool_summary(part)}"
+                self.activity.act(step)
+                self.journal.append(step)
                 await self.flush()
             return
 
@@ -461,13 +468,15 @@ class OpenCodeEngine(BaseEngine):
 
         stream = _OpenCodeStream(model, on_intermediate)
         try:
-            finished = await wait_stream(proc, stream.read(proc), OPENCODE_TIMEOUT)
+            interrupted = await wait_stream(
+                proc, stream.read(proc), stream.activity, engine=self.name, limit=OPENCODE_TIMEOUT,
+            )
         finally:
             await stream.flush(force=True)
             cleanup_tempfile(pw_config_path)
             unregister_proc(proc, key, spawn_id, active_procs, spawn_procs)
-        if not finished:
-            return False, f"Timeout: opencode не ответил за {OPENCODE_TIMEOUT}с.", session_id, stream.actual_model
+        if interrupted:
+            return False, interrupted, stream.real_session_id or session_id, stream.actual_model
 
         stderr_text = await read_stderr(proc)
         return self._finish(

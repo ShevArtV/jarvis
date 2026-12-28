@@ -1,15 +1,10 @@
-"""Живой процесс движка на топик (/persistent): запуск и таймаут хода по имени движка."""
+"""Живой процесс движка на топик (/persistent): запуск по имени движка."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 
-from engines.claude_cli import CLAUDE_TIMEOUT
-from engines.codex_engine import CODEX_TIMEOUT
-from engines.cursor_engine import CURSOR_TIMEOUT
-from engines.kimi_engine import KIMI_TIMEOUT
-from engines.opencode_engine import OPENCODE_TIMEOUT
 from engines.persistent_claude import start_persistent as _start_claude
 from engines.persistent_codex import start_persistent as _start_codex
 from engines.persistent_cursor import start_persistent as _start_cursor
@@ -27,13 +22,6 @@ _STARTERS = {
     "opencode": _start_opencode,
     "cursor": _start_cursor,
     "kimi": _start_kimi,
-}
-
-_TIMEOUTS = {
-    "codex": CODEX_TIMEOUT,
-    "opencode": OPENCODE_TIMEOUT,
-    "cursor": CURSOR_TIMEOUT,
-    "kimi": KIMI_TIMEOUT,
 }
 
 
@@ -60,7 +48,3 @@ def describe_error(exc: BaseException) -> str:
     if isinstance(exc, TimeoutError) and not text:
         return "CLI не ответил вовремя (TimeoutError)"
     return f"{text} ({name})" if text else name
-
-
-def persistent_timeout(engine_name: str) -> int:
-    return _TIMEOUTS.get(engine_name, CLAUDE_TIMEOUT)

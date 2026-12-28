@@ -51,9 +51,10 @@ from bot.topics import (
     wait_turn_end,
 )
 from bot.turn_retry import retry_network_errors
+from bot.turn_watch import await_worker_turn, new_watch
 from engines import engine_model_scope, get_engine_by_name
-from engines.persistent import persistent_timeout
 from engines.process_control import terminate_process_tree
+from engines.turn_wait import watch_scope
 
 logger = logging.getLogger(__name__)
 
@@ -160,14 +161,9 @@ async def _run_job_turn_persistent(
         _is_new, fut = await submit_with_rotate_notice(worker, key, prompt)
         if fut is not None:
             break
-    timeout = persistent_timeout(get_session(*key)[2])
     worker.on_intermediate = on_intermediate
     try:
-        return await asyncio.wait_for(fut, timeout=timeout)
-    except TimeoutError:
-        logger.warning("persistent job turn timeout key=%s", key)
-        await _kill_persistent_worker(key, "")
-        return False, f"Timeout: живой процесс не ответил за {timeout}с."
+        return await await_worker_turn(worker, fut, key, get_session(*key)[2])
     finally:
         worker.on_intermediate = None
 
@@ -240,7 +236,7 @@ async def _run_manager_job(app: Application, job: dict) -> tuple[bool, int | Non
                 f"mcp__jarvis__manager_inbox(chat_id={chat_id}, "
                 f"thread_id={thread_id}, limit=10). Фильтруй по kind="
                 f"'job_notification' / 'job_heartbeat_warn' / 'job_heartbeat_fail' / "
-                f"'job_interrupted'.\n"
+                f"'job_interrupted' / 'turn_long'.\n"
                 f"2. Для каждого нотиса по необходимости — заходи в источник "
                 f"через manager_inbox(thread_id=<src>) и читай развёрнутый "
                 f"ответ агента.\n"
@@ -358,18 +354,19 @@ async def _run_manager_job(app: Application, job: dict) -> tuple[bool, int | Non
         watcher_task = asyncio.create_task(_interrupt_watcher())
 
         try:
-            if use_persistent:
-                ok, final_text = await _run_job_turn_persistent(
-                    chat, thread_id, key, prompt, on_intermediate,
-                )
-                ok, final_text = await retry_network_errors(
-                    chat, thread_id, key, ok, final_text, on_intermediate,
-                )
-            else:
-                with engine_model_scope(engine.name, model):
-                    ok, final_text, _sid_after = await call_llm_stream(
-                        engine, session_id, prompt, key, cwd, on_intermediate,
+            with watch_scope(new_watch(key, job_id, (origin_chat_id, origin_thread_id))):
+                if use_persistent:
+                    ok, final_text = await _run_job_turn_persistent(
+                        chat, thread_id, key, prompt, on_intermediate,
                     )
+                    ok, final_text = await retry_network_errors(
+                        chat, thread_id, key, ok, final_text, on_intermediate,
+                    )
+                else:
+                    with engine_model_scope(engine.name, model):
+                        ok, final_text, _sid_after = await call_llm_stream(
+                            engine, session_id, prompt, key, cwd, on_intermediate,
+                        )
             if ok and pending_summary:
                 clear_pending_summary(*key)
         except Exception as exc:

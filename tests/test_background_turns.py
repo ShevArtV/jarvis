@@ -6,8 +6,12 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from bot import background_turns
+from bot import background_turns, turn_watch
+from bot.topics import persistent_workers
 from engines.persistent_claude import PersistentClaudeWorker
+from engines.turn_activity import TurnActivity
+from engines.turn_wait import TurnWatch, watch_scope
+from tests.turn_clock import fake_clock
 
 
 def _assistant(text: str, parent: str | None = None) -> dict:
@@ -118,7 +122,9 @@ class _Journal:
 class AttachBackgroundTurnsTest(unittest.TestCase):
     def test_background_turn_is_delivered_to_topic(self) -> None:
         async def run() -> None:
-            worker = SimpleNamespace(on_background_turn=None, on_intermediate=None)
+            worker = SimpleNamespace(
+                on_background_turn=None, on_intermediate=None, activity=TurnActivity(),
+            )
             delivered: list[tuple] = []
 
             async def finish(chat, thread_id, journal, ok, text, engine, key) -> None:
@@ -126,7 +132,7 @@ class AttachBackgroundTurnsTest(unittest.TestCase):
 
             with patch.object(background_turns, "ProgressJournal", _Journal):
                 background_turns.attach_background_turns(
-                    worker, "chat", 7, (1, 7), "claude", 5, finish,
+                    worker, "chat", 7, (1, 7), "claude", finish,
                 )
                 fut = asyncio.get_running_loop().create_future()
                 worker.on_background_turn(fut)
@@ -140,9 +146,51 @@ class AttachBackgroundTurnsTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_silent_background_turn_kills_worker(self) -> None:
+        """Раньше процесс оставался жив, и следующая реплика дописывалась в
+        зависший ход."""
+        key = (1, 7)
+        delivered: list[tuple] = []
+
+        async def finish(chat, thread_id, journal, ok, text, engine, key) -> None:
+            delivered.append((ok, text))
+
+        async def run() -> None:
+            worker, stdout = _worker()
+            killed: list = []
+
+            async def terminate(proc, **_kwargs) -> None:
+                killed.append(proc)
+                proc.returncode = -15
+
+            persistent_workers[key] = worker
+            self.addCleanup(persistent_workers.pop, key, None)
+            with patch.object(background_turns, "ProgressJournal", _Journal), \
+                    patch.object(turn_watch, "agent_waits_for_operator", return_value=False), \
+                    patch("bot.topics.terminate_process_tree", terminate), \
+                    fake_clock() as clock:
+                background_turns.attach_background_turns(worker, "chat", 7, key, "claude", finish)
+                worker.reader_task = asyncio.create_task(worker._read_loop())
+                # Ход начат сам, внутри наблюдения чужого долгого хода.
+                with watch_scope(TurnWatch(key=key, started=clock.at - 10_000)) as old:
+                    _feed(stdout, _assistant("НАЧАЛ"))
+                    await _settle()
+                await clock.go(1199)
+                self.assertEqual(delivered, [])
+                await clock.go(2)
+            self.assertIsNone(old.notice)
+            self.assertEqual(killed, [worker.proc])
+            self.assertNotIn(key, persistent_workers)
+
+        asyncio.run(run())
+        self.assertEqual(len(delivered), 1)
+        ok, text = delivered[0]
+        self.assertFalse(ok)
+        self.assertIn("«НАЧАЛ»", text)
+
     def test_worker_without_support_is_left_alone(self) -> None:
         worker = SimpleNamespace()
-        background_turns.attach_background_turns(worker, "chat", 7, (1, 7), "codex", 5, None)
+        background_turns.attach_background_turns(worker, "chat", 7, (1, 7), "codex", None)
         self.assertFalse(hasattr(worker, "on_background_turn"))
 
 

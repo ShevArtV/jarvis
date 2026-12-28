@@ -21,6 +21,7 @@ from bot.sessions import (
 from bot.settings import CLAUDE_CWD
 from bot.topic_account import get_account
 from bot.topics import active_procs, resolve_topic_role, spawn_procs
+from bot.turn_watch import ensure_watch
 from engines import Engine, ensure_engine_tools
 from engines.accounts import engine_account_scope
 from engines.process_control import topic_env_scope
@@ -125,7 +126,10 @@ async def call_llm_stream(
         effective_cwd, mcp_playwright, key=key,
     )
 
-    with engine_account_scope(engine.name, get_account(*key)), topic_env_scope(key):
+    with (
+        engine_account_scope(engine.name, get_account(*key)), topic_env_scope(key),
+        ensure_watch(key),
+    ):
         ok, final_text, sid_after, actual_model = await engine.call_stream(
             session_id=session_id,
             prompt=prompt,

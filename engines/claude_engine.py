@@ -25,9 +25,9 @@ from engines.accounts import configured, current_dir
 from engines.base import BaseEngine
 from engines.claude_cli import (
     CLAUDE_BIN,
-    CLAUDE_TIMEOUT,
     _accumulate_assistant_event,
     _claude_command,
+    note_claude_event,
 )
 from engines.claude_models import DEFAULT_CLAUDE_MODELS, _discover_claude_models
 from engines.common import (
@@ -42,6 +42,7 @@ from engines.common import (
 )
 from engines.mcp_config_file import remove_mcp_config
 from engines.process_control import feed_stdin, pid_alive, spawn
+from engines.turn_activity import TurnActivity
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ class _ClaudeStream:
         self.journal = IntermediateBuffer()
         self.final_text = ""
         self.actual_model: str | None = None
+        self.activity = TurnActivity()
 
     async def flush(self, force: bool = False) -> None:
         await self.journal.flush(self.on_intermediate, force)
@@ -86,6 +88,7 @@ class _ClaudeStream:
             await self.handle_event(ev)
 
     async def handle_event(self, ev: Any) -> None:
+        note_claude_event(self.activity, ev, self.cwd)
         etype = ev.get("type")
         # 'system' с subtype='init' — первый event, содержит model.
         # Также fallback: message.model в каждом assistant event.
@@ -217,14 +220,16 @@ class ClaudeEngine(BaseEngine):
 
             stream = _ClaudeStream(effective_cwd, on_intermediate)
             try:
-                finished = await wait_stream(proc, stream.read(proc), CLAUDE_TIMEOUT)
+                interrupted = await wait_stream(
+                    proc, stream.read(proc), stream.activity, engine=self.name,
+                )
             finally:
                 await stream.flush(force=True)
                 unregister_proc(proc, key, spawn_id, active_procs, spawn_procs)
         finally:
             remove_mcp_config(mcp_config)
-        if not finished:
-            return False, f"Timeout: claude не ответил за {CLAUDE_TIMEOUT}с.", session_id, stream.actual_model
+        if interrupted:
+            return False, interrupted, session_id, stream.actual_model
 
         stderr_text = await read_stderr(proc)
         return self._finish(proc, stream, stderr_text, key=key, session_id=session_id)

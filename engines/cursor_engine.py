@@ -36,13 +36,15 @@ from engines.common import (
     unregister_proc,
     wait_stream,
 )
-from engines.cursor_events import _cursor_tool_step
+from engines.cursor_events import _cursor_tool_step, note_cursor_event
 from engines.model_cache import cli_models, remember_labels, split_models
 from engines.process_control import feed_stdin, spawn
+from engines.turn_activity import TurnActivity
 
 logger = logging.getLogger(__name__)
 
 CURSOR_BIN = os.environ.get("CURSOR_BIN", "cursor-agent")
+# Сколько вправе молчать субагент cursor: его событий в потоке нет.
 CURSOR_TIMEOUT = int(os.environ.get("CURSOR_TIMEOUT", "3600"))
 # `--list-models` отдаёт ~250 моделей, а у inline-клавиатуры Telegram потолок
 # 100 кнопок. CLI ставит свои основные модели первыми — берём начало списка.
@@ -154,6 +156,7 @@ class _CursorStream:
         # то, что просили сами.
         self.actual_model = model
         self.error = ""
+        self.activity = TurnActivity()
 
     async def flush(self, force: bool = False) -> None:
         await self.journal.flush(self.on_intermediate, force)
@@ -164,6 +167,7 @@ class _CursorStream:
             await self.handle_event(ev)
 
     async def handle_event(self, ev: Any) -> None:
+        note_cursor_event(self.activity, ev, self.cwd, opaque_limit=CURSOR_TIMEOUT)
         etype = ev.get("type")
         if etype == "system" and ev.get("subtype") == "init":
             m = ev.get("model")
@@ -250,12 +254,14 @@ class CursorEngine(BaseEngine):
 
         stream = _CursorStream(effective_cwd, model, on_intermediate)
         try:
-            finished = await wait_stream(proc, stream.read(proc), CURSOR_TIMEOUT)
+            interrupted = await wait_stream(
+                proc, stream.read(proc), stream.activity, engine=self.name,
+            )
         finally:
             await stream.flush(force=True)
             unregister_proc(proc, key, spawn_id, active_procs, spawn_procs)
-        if not finished:
-            return False, f"Timeout: cursor не ответил за {CURSOR_TIMEOUT}с.", session_id, stream.actual_model
+        if interrupted:
+            return False, interrupted, session_id, stream.actual_model
 
         stderr_text = await read_stderr(proc)
         return self._finish(proc, stream, stderr_text, key=key, session_id=session_id)

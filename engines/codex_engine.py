@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from engines.base import BaseEngine
+from engines.codex_activity import note_codex_item
 from engines.common import (
     PLACEHOLDER_PREFIX,
     IntermediateBuffer,
@@ -44,10 +45,12 @@ from engines.common import (
 )
 from engines.model_cache import split_models
 from engines.process_control import feed_stdin, spawn
+from engines.turn_activity import TurnActivity
 
 logger = logging.getLogger(__name__)
 
 CODEX_BIN = os.environ.get("CODEX_BIN", "codex")
+# Сколько вправе молчать команда или субагент codex: событий от них может не быть.
 CODEX_TIMEOUT = int(os.environ.get("CODEX_TIMEOUT", "3600"))
 DEFAULT_CODEX_MODELS = [
     "gpt-5.5",
@@ -269,6 +272,7 @@ class _CodexStream:
         # в stdout-JSON, НЕ в stderr, и затем exit=1. Если их не ловить —
         # бот отдаёт пользователю «Ошибка codex (rc=1): (пусто)».
         self.stream_errors: list[str] = []
+        self.activity = TurnActivity()
 
     async def flush(self, force: bool = False) -> None:
         await self.journal.flush(self.on_intermediate, force)
@@ -308,7 +312,11 @@ class _CodexStream:
                 self.stream_errors.append(msg)
             return
         if etype in ("item.started", "item.completed"):
-            await self._handle_item(etype, ev.get("item") or {})
+            item = ev.get("item") or {}
+            note_codex_item(
+                self.activity, item, done=etype == "item.completed", opaque_limit=CODEX_TIMEOUT,
+            )
+            await self._handle_item(etype, item)
         # turn.started / turn.completed — игнорируем, нам достаточно item.*.
 
     async def _handle_item(self, etype: str, item: dict) -> None:
@@ -439,13 +447,16 @@ class CodexEngine(BaseEngine):
 
         stream = _CodexStream(model, on_intermediate)
         try:
-            finished = await wait_stream(proc, stream.read(proc), CODEX_TIMEOUT)
+            interrupted = await wait_stream(
+                proc, stream.read(proc), stream.activity, engine=self.name,
+            )
         finally:
             cleanup_codex_profiles(mcp_cleanup_paths)
             await stream.flush(force=True)
             unregister_proc(proc, key, spawn_id, active_procs, spawn_procs)
-        if not finished:
-            return False, f"Timeout: codex не ответил за {CODEX_TIMEOUT}с.", session_id, stream.actual_model
+        if interrupted:
+            # Настоящий id треда: с placeholder'ом продолжать было бы нечего.
+            return False, interrupted, stream.real_thread_id or session_id, stream.actual_model
 
         stderr_text = await read_stderr(proc)
         return self._finish(
