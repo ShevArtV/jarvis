@@ -88,8 +88,9 @@ def _expire_ask(ask_id: int) -> None:
     description=(
         "Ask the human a question in his Telegram topic and BLOCK until he "
         "answers. Use this whenever you need a decision only he can make: "
-        "before destructive or irreversible actions (deleting files, DROP/"
-        "DELETE, force-push, anything on production), when the task is "
+        "before destructive or irreversible actions (deleting what "
+        "you did not create in this task, DROP/DELETE of such data, sudo, "
+        "force-push, anything on production), when the task is "
         "ambiguous and guessing would waste work, or when you must choose "
         "between options with real trade-offs.\n\n"
         "Pass `options` to render tappable buttons — prefer this over free-form "
