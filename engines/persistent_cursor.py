@@ -102,7 +102,7 @@ async def start_persistent(
     if not os.path.isdir(effective_cwd):
         raise RuntimeError(f"Рабочая папка `{effective_cwd}` не существует.")
     model = model or os.environ.get("CURSOR_MODEL")
-    cmd = [CURSOR_BIN, *(["--model", model] if model else []), "acp"]
+    cmd = [CURSOR_BIN, *(["--model", model] if model else []), "--trust", "acp"]
     logger.info(
         "persistent cursor start: key=%s session=%s cwd=%s model=%s",
         key, session_id, effective_cwd, model,

@@ -192,6 +192,21 @@ class PersistentCursorTest(unittest.IsolatedAsyncioTestCase):
                 await worker.authenticate()
             self.assertEqual(sent, calls)
 
+    async def test_start_command_trusts_workspace_before_acp(self) -> None:
+        # Без --trust CLI в недоверенной папке выходит с «Workspace Trust Required».
+        env = {k: v for k, v in os.environ.items() if k != "CURSOR_MODEL"}
+        for model in ("gpt-5", None):
+            with self.subTest(model=model), \
+                 patch.dict("os.environ", env, clear=True), \
+                 patch.object(persistent_cursor, "spawn", side_effect=OSError("stop")) as spawn, \
+                 self.assertRaises(OSError):
+                await persistent_cursor.start_persistent(
+                    (1, 2), "sid", os.getcwd(), model, None, False)
+            cmd = spawn.call_args.args[0]
+            self.assertIn("--trust", cmd)
+            self.assertLess(cmd.index("--trust"), cmd.index("acp"))
+            self.assertEqual("--model" in cmd, model is not None)
+
 
 if __name__ == "__main__":
     unittest.main()
