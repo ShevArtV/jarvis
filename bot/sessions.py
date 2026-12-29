@@ -48,8 +48,9 @@ def get_session(chat_id: int, thread_id: int) -> tuple[str, str | None, str]:
             return session_id, cwd, engine_in_db
         new_id = DEFAULT_ENGINE.new_session_id()
         conn.execute(
-            "INSERT INTO sessions(chat_id, thread_id, session_id, cwd, engine, updated_at) "
-            "VALUES (?, ?, ?, NULL, ?, ?)",
+            "INSERT INTO sessions(chat_id, thread_id, session_id, cwd, engine, updated_at, "
+            "persistent_claude, persistent_codex) "
+            "VALUES (?, ?, ?, NULL, ?, ?, 1, 1)",
             (chat_id, thread_id, new_id, DEFAULT_ENGINE_NAME, now),
         )
         return new_id, None, DEFAULT_ENGINE_NAME
@@ -89,8 +90,9 @@ def reset_session(chat_id: int, thread_id: int) -> tuple[str, str | None, str]:
         engine = get_engine_by_name(engine_name)
         new_id = engine.new_session_id()
         conn.execute(
-            "INSERT INTO sessions(chat_id, thread_id, session_id, cwd, engine, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?) "
+            "INSERT INTO sessions(chat_id, thread_id, session_id, cwd, engine, updated_at, "
+            "persistent_claude, persistent_codex) "
+            "VALUES (?, ?, ?, ?, ?, ?, 1, 1) "
             "ON CONFLICT(chat_id, thread_id) DO UPDATE SET "
             "session_id=excluded.session_id, updated_at=excluded.updated_at",
             (chat_id, thread_id, new_id, cwd, engine_name, now),
@@ -331,8 +333,9 @@ def set_engine(
         ).fetchone()
         cwd = row[0] if row else None
         conn.execute(
-            "INSERT INTO sessions(chat_id, thread_id, session_id, cwd, engine, model, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "INSERT INTO sessions(chat_id, thread_id, session_id, cwd, engine, model, updated_at, "
+            "persistent_claude, persistent_codex) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1) "
             "ON CONFLICT(chat_id, thread_id) DO UPDATE SET "
             "session_id=excluded.session_id, engine=excluded.engine, "
             "model=excluded.model, actual_model=NULL, account=NULL, "
