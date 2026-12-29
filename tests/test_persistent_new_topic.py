@@ -47,6 +47,7 @@ class NewTopicPersistentTest(unittest.TestCase):
         def connect():
             conn = sqlite3.connect(self.db)
             conn.row_factory = sqlite3.Row
+            self.addCleanup(conn.close)  # Windows не удалит открытый файл базы
             return conn
 
         with patch.object(common, "_connect", connect), patch.object(
