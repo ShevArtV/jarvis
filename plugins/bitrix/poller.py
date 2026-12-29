@@ -4,7 +4,8 @@
 - личный диалог (type=user), последнее сообщение не от пользователя вебхука;
 - групповой чат (type=chat): сообщения после курсора с упоминанием ``[USER=<self>]``;
 - уведомление (im.notify.get) с id выше курсора, автор не пользователь вебхука.
-Заглушённые чаты (``chat.mute_list`` с self) пропускаются, курсор по ним идёт.
+Заглушённые чаты (``chat.mute_list`` с self) и диалоги из
+``JARVIS_BITRIX_IGNORE_DIALOGS`` пропускаются, курсор по ним идёт.
 
 Опрос — только в окне (дни недели и часы в своей TZ, не выключенный день). Вне
 окна не опрашиваем; первый опрос в окне забирает всё накопленное по курсорам.
@@ -44,6 +45,7 @@ class Config:
     hour_to: int
     weekdays: frozenset[int]
     tz: str
+    ignore_dialogs: frozenset[str] = frozenset()
 
 
 def _int(name: str, default: int) -> int:
@@ -56,6 +58,7 @@ def _int(name: str, default: int) -> int:
 
 def load_config() -> Config:
     raw_days = os.environ.get("JARVIS_BITRIX_WEEKDAYS") or "1,2,3,4,5"
+    raw_ignore = os.environ.get("JARVIS_BITRIX_IGNORE_DIALOGS") or ""
     return Config(
         cli=os.environ.get("JARVIS_BITRIX_CLI") or "jarvis-bitrix",
         account=os.environ.get("JARVIS_BITRIX_ACCOUNT") or None,
@@ -64,6 +67,7 @@ def load_config() -> Config:
         hour_to=_int("JARVIS_BITRIX_HOUR_TO", 22),
         weekdays=frozenset(int(d) for d in raw_days.split(",") if d.strip()),
         tz=os.environ.get("JARVIS_BITRIX_TZ") or "Europe/Moscow",
+        ignore_dialogs=frozenset(d.strip() for d in raw_ignore.split(",") if d.strip()),
     )
 
 
@@ -142,8 +146,11 @@ def notify_event(n: dict, users: dict[str, dict]) -> Event:
     ]))
 
 
-def collect(client: BitrixCli, cursors: store.Cursors) -> tuple[list[Event], store.Cursors]:
-    """Новые события и обновлённые курсоры (только изменившиеся ключи)."""
+def collect(client: BitrixCli, cursors: store.Cursors,
+            ignore: frozenset[str] = frozenset()) -> tuple[list[Event], store.Cursors]:
+    """Новые события и обновлённые курсоры (только изменившиеся ключи).
+
+    ``ignore`` — DIALOG_ID, по которым двигается только курсор."""
     self_id = client.self_id()
     events: list[Event] = []
     updated: store.Cursors = {}
@@ -154,7 +161,7 @@ def collect(client: BitrixCli, cursors: store.Cursors) -> tuple[list[Event], sto
         if msg_id <= (prev or 0):
             continue
         updated[key] = msg_id
-        if not _muted(item, self_id):
+        if key[1] not in ignore and not _muted(item, self_id):
             events += dialog_events(client, item, prev, self_id)
     notifications, users = client.notifications()
     last = cursors.get(("notify", ""), 0)
@@ -168,14 +175,15 @@ def collect(client: BitrixCli, cursors: store.Cursors) -> tuple[list[Event], sto
     return events, updated
 
 
-def poll_once(client: BitrixCli, topic: TopicKey) -> int:
+def poll_once(client: BitrixCli, topic: TopicKey,
+              ignore: frozenset[str] = frozenset()) -> int:
     """Один опрос: триггеры по новым событиям, затем курсоры. Возвращает число
     поставленных триггеров. Повтор после сбоя между ними гасит seen_key."""
     with _db() as conn:
         store.ensure_schema(conn)
         cursors = store.load_cursors(conn)
     first = not cursors
-    events, updated = collect(client, cursors)
+    events, updated = collect(client, cursors, ignore)
     queued = 0
     if first:
         updated[BASELINE] = 1
@@ -211,14 +219,15 @@ async def bitrix_worker(app: Any) -> None:
     cfg = load_config()
     tz = ZoneInfo(cfg.tz)
     client = BitrixCli(cfg.cli, cfg.account)
-    logger.info("bitrix_worker started (every %ds, %s %02d–%02d, days %s → topic %s)",
+    logger.info("bitrix_worker started (every %ds, %s %02d–%02d, days %s, "
+                "ignore %s → topic %s)",
                 cfg.interval, cfg.tz, cfg.hour_from, cfg.hour_to,
-                sorted(cfg.weekdays), topic)
+                sorted(cfg.weekdays), sorted(cfg.ignore_dialogs), topic)
     while True:
         try:
             local = datetime.now(tz)
             if in_window(local, cfg, await asyncio.to_thread(_off_day, local.date())):
-                await asyncio.to_thread(poll_once, client, topic)
+                await asyncio.to_thread(poll_once, client, topic, cfg.ignore_dialogs)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — сбой опроса не валит воркер

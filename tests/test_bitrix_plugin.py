@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -21,6 +23,7 @@ from plugins.bitrix.plugin import build_prompt
 
 SELF = 105
 TOPIC = (-1001, 77)
+IGNORE = frozenset({"17", "chat5"})
 CFG = poller.Config(cli="jarvis-bitrix", account=None, interval=120, hour_from=10,
                     hour_to=22, weekdays=frozenset({1, 2, 3, 4, 5}), tz="Europe/Moscow")
 
@@ -111,6 +114,17 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(cfg.weekdays, frozenset({6, 7}))
 
 
+    def test_ignore_dialogs_parsing(self) -> None:
+        cases = {"": set(), " , ,": set(),
+                 " 2163, chat30697 ,,chat30699,": {"2163", "chat30697", "chat30699"}}
+        for raw, expected in cases.items():
+            with patch.dict("os.environ", {"JARVIS_BITRIX_IGNORE_DIALOGS": raw}):
+                self.assertEqual(poller.load_config().ignore_dialogs, expected, raw)
+        with patch.dict("os.environ"):
+            os.environ.pop("JARVIS_BITRIX_IGNORE_DIALOGS", None)
+            self.assertEqual(poller.load_config().ignore_dialogs, frozenset())
+
+
 class PollTest(DbCase):
     def test_baseline_no_triggers(self) -> None:
         self.baseline()
@@ -181,6 +195,62 @@ class PollTest(DbCase):
         self.assertEqual(cursors[("dialog", "17")], 150)
         self.assertEqual(cursors[("dialog", "chat9")], 500)
         self.assertEqual(cursors[("notify", "")], 302)
+
+    def feed_bot_and_people(self) -> None:
+        """Личка 17 и чат chat5 — «тестовые», 18 и chat6 — рабочие."""
+        mention = f"[USER={SELF}] глянь"
+        self.client.items = [user_item(17, 150, 17, "ответ бота"), chat_item(5, 260, 7, mention),
+                             user_item(18, 151, 18, "личное"), chat_item(6, 261, 7, mention)]
+        for chat, mid in (("chat5", 260), ("chat6", 261)):
+            self.client.history[chat] = [{"id": mid, "author_id": 7, "text": mention}]
+        self.client.notify = [{"id": 301, "author_id": 7, "text": "Новая задача"}]
+
+    def test_ignored_dialogs_no_triggers_no_requests(self) -> None:
+        self.baseline()
+        self.feed_bot_and_people()
+        self.client.items = self.client.items[:2]
+        self.client.notify = []
+        with patch.object(self.client, "messages_after") as messages_after:
+            self.assertEqual(poller.poll_once(self.client, TOPIC, IGNORE), 0)
+        messages_after.assert_not_called()
+        self.assertEqual(self.triggers(), [])
+
+    def test_ignored_cursor_moves_no_replay_after_unset(self) -> None:
+        self.baseline()
+        self.feed_bot_and_people()
+        poller.poll_once(self.client, TOPIC, IGNORE)
+        with bot_db.connect(self.db_path) as conn:
+            cursors = store.load_cursors(conn)
+        self.assertEqual((cursors[("dialog", "17")], cursors[("dialog", "chat5")]), (150, 260))
+        # Настройку сняли: старое не прилетает, новое — да.
+        self.assertEqual(poller.poll_once(self.client, TOPIC), 0)
+        self.client.items = [user_item(17, 160, 17, "после снятия")]
+        self.assertEqual(poller.poll_once(self.client, TOPIC), 1)
+
+    def test_ignore_keeps_other_dialogs_and_notifications(self) -> None:
+        self.baseline()
+        self.feed_bot_and_people()
+        self.assertEqual(poller.poll_once(self.client, TOPIC, IGNORE), 3)
+        texts = "\n".join(r[0] for r in self.triggers())
+        for expected in ("DIALOG_ID 18", "DIALOG_ID chat6", "Новая задача"):
+            self.assertIn(expected, texts)
+        self.assertNotIn("DIALOG_ID 17", texts)
+        self.assertNotIn("DIALOG_ID chat5", texts)
+
+    def test_empty_ignore_changes_nothing(self) -> None:
+        self.baseline()
+        self.feed_bot_and_people()
+        self.assertEqual(poller.poll_once(self.client, TOPIC, frozenset()), 5)
+
+    def test_worker_passes_ignore_from_env(self) -> None:
+        env = {"JARVIS_BITRIX_IGNORE_DIALOGS": "17, chat5"}
+        with patch.dict("os.environ", env), \
+                patch.object(poller, "resolve_topic", return_value=TOPIC), \
+                patch.object(poller, "in_window", return_value=True), \
+                patch.object(poller, "poll_once", side_effect=asyncio.CancelledError) as poll:
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(poller.bitrix_worker(None))
+        self.assertEqual(poll.call_args.args[1:], (TOPIC, IGNORE))
 
     def test_new_chat_after_baseline_checks_last_message(self) -> None:
         self.baseline()
