@@ -1008,8 +1008,10 @@ BOARD_MINIAPPS=alpha|https://alpha.example.com/miniapp|qwalpha,beta|https://beta
 - уведомление (`im.notify.get`): `id` выше курсора, `author_id` — не
   пользователь вебхука.
 
-Чаты, где пользователь вебхука в `chat.mute_list`, пропускаются (курсор по ним
-двигается). Дедуп — `seen_key` (`integration_seen_items`), так что сбой между
+Чаты, где пользователь вебхука в `chat.mute_list`, и диалоги из
+`JARVIS_BITRIX_IGNORE_DIALOGS` (DIALOG_ID через запятую: `2163` — личка,
+`chat30697` — чат) пропускаются. Курсор по ним двигается: после снятия
+настройки старое не прилетает. Дедуп — `seen_key` (`integration_seen_items`), так что сбой между
 триггером и записью курсора повтора не даёт.
 
 Опрос идёт только в окне: дни недели `JARVIS_BITRIX_WEEKDAYS` (ISO, по
