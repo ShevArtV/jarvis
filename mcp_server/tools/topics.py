@@ -389,8 +389,10 @@ def manager_create_topic(
     with common._connect() as conn:
         conn.execute(
             "INSERT INTO sessions(chat_id, thread_id, session_id, cwd, engine, "
-            "model, topic_title, topic_icon_color, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "model, topic_title, topic_icon_color, updated_at, "
+            # Явно: в базах, где колонки появились давно, их DEFAULT — 0.
+            "persistent_claude, persistent_codex) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1) "
             "ON CONFLICT(chat_id, thread_id) DO UPDATE SET "
             "session_id=excluded.session_id, cwd=excluded.cwd, "
             "engine=excluded.engine, model=excluded.model, "
